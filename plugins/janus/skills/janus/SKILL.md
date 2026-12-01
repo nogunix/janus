@@ -45,7 +45,7 @@ connects, it does not process.
 | **crash-analyze** | vmcore/coredump analysis | findings/crash-analyze.md | drgn-mcp + gdb | Static | inherit |
 | **iac-author** | Authors + statically validates the lab's IaC | findings/iac-author.md + `iac/` | terraform-mcp + ansible-mcp (authoring subset) | Static | sonnet |
 | **lab-verify** | Live cluster verification | findings/lab-verify.md | oc, terraform CLI, bpftrace, linux-mcp | Dynamic | inherit |
-| **synthesize** | All findings → English report | results/synthesis.md (en) or results/synthesis-en.md (ja) | Read only | Static | sonnet |
+| **synthesize** | All findings → English report | results/synthesis.md (en) or results/synthesis-en.md (ja) | Read only | Static | inherit |
 | **localize** | English report → Japanese report | results/synthesis.md | Read only | Static | sonnet |
 
 - **github-trace and jira-trace** are conditional follow-up stages: launch them at fan-in when another stage's findings reference a GitHub PR/issue/commit or a Jira ticket that no other stage can open. Include up front only when the case question itself names one.
@@ -56,8 +56,8 @@ connects, it does not process.
 
 | Agent | Trigger | Role | Model |
 |---|---|---|---|
-| **self-improver** | 10 accumulated verdict.md files, or weekly | Metrics computation, improvement proposals | sonnet |
-| **upstream-adviser** | After a high-confidence report, or periodic | Drafts upstream contribution proposals | sonnet |
+| **self-improver** | 10 accumulated verdict.md files, or weekly | Metrics computation, improvement proposals | inherit |
+| **upstream-adviser** | After a high-confidence report, or periodic | Drafts upstream contribution proposals | inherit |
 
 ## What the lead does directly (shell functions)
 
@@ -281,7 +281,7 @@ python3 <skill-dir>/scripts/gates.py cases/<id>
 | 5 | `quotecheck.py cases/<id>/results/synthesis.md` | mutated/fabricated quote → **C2/quote-mismatch**; no attributed quotes → **C2/quote-absent** |
 | 6 | `versioncheck.py cases/<id>` | unpinned source citation → **C2/version** |
 | 7 | `linkcheck.py cases/<id>/results/synthesis.md` | local link resolves to no file/anchor → **C1/link** |
-| 8 | `prosecheck.py cases/<id>` | `report_language: ja` only — prose defect → **C2/prose** |
+| 8 | `prosecheck.py cases/<id>` | `report_language: ja` only — prose defect → **C2/prose** (→ localize) |
 
 **A notice means *not checked*, never *passed*.** On any FAIL, WARN, or NOTICE, or before writing a send-back brief, read `references/quality-gates.md` for full check behavior, fail directions, and the **C1 (GROUNDING)** / **C2 (COMPLETENESS & FIDELITY)** judgment-gate definitions:
 - **C1 sub-codes**: `C1/ref`, `C1/url`, `C1/link`, `C1/basis`, `C1/spec`, `C1/currency`, `C1/source-of-truth`
@@ -293,7 +293,7 @@ Record every send-back before writing the revision brief:
 python3 <skill-dir>/scripts/sendback.py record cases/<id> <sub-code> [<sub-code> ...]
 ```
 
-Obey the verdict (`OK` → targeted in-place revision naming the defect class; `RECONSIDER` → last allowed round; `ESCALATE` → stop, write `review-queue/NEEDS_HUMAN_<id>.md`). Both gates pass → `review-queue/DONE_<id>.md`.
+On a `ja` report, `C2/prose` and translation-only `C1/link` go to localize alone, not synthesize. Obey the verdict (`OK` → targeted in-place revision naming the defect class; `RECONSIDER` → last allowed round; `ESCALATE` → stop, write `review-queue/NEEDS_HUMAN_<id>.md`). Both gates pass → `review-queue/DONE_<id>.md`.
 
 **Close the case in `case.yaml` every time a handoff file is written.** Run the command below together with each `DONE_` / `NEEDS_HUMAN_` file, and again whenever a later round (lab-verify, report revision) re-closes the case. `case.yaml` has been locked since step 6, so do not Edit it. `close` unlocks it, rewrites `status:`, seals the change and locks it again in one step. It refuses `done` on a chain that does not verify: close such a case as `needs_human`.
 
@@ -329,13 +329,13 @@ Never read source, search docs, chase PRs/Jira, analyze crashes, write IaC, buil
 | source-trace | sonnet | Symbol tracing and diff extraction |
 | github-trace | sonnet | PR/issue reading and link following |
 | jira-trace | sonnet | Ticket reading and link following |
-| crash-analyze | inherit | Heavy reasoning — runs on the session's model: Opus from an Opus session, Sonnet where only Sonnet is available (e.g., Vertex AI) |
+| crash-analyze | inherit | Heavy reasoning — the session's model: Opus from an Opus session, Sonnet where only Sonnet exists (e.g., Vertex AI) |
 | iac-author | sonnet | Registry lookup and templating against a documented schema |
-| lab-verify | inherit | Heavy reasoning — runs on the session's model: Opus from an Opus session, Sonnet where only Sonnet is available (e.g., Vertex AI) |
-| synthesize | sonnet | Structured input + mechanical pre-checks enforce quality |
-| localize | sonnet | Translation against a fixed anchor map and textlint preset |
+| lab-verify | inherit | Heavy reasoning — as crash-analyze |
+| synthesize | inherit | Heavy reasoning — contradiction resolution, hypothesis ranking |
+| localize | sonnet | Translation against a fixed anchor map and prosecheck |
 
-Light stages are pinned to `sonnet` so an Opus lead session does not run search, tracing and translation on Opus; the two heavy-reasoning stages `inherit` the session's model so they get Opus when it is there and still run where only Sonnet is (`opus` / `sonnet` / `haiku` / `inherit` are family aliases; versioned IDs are rejected by `validate.py`). On Antigravity, `scripts/sync-agy-agents.py` rewrites `model:` to `pro` or `inherit`, since Antigravity does not resolve Claude family aliases. **The model that actually ran is recorded in each findings file's `model:` frontmatter key and surfaced in the report's Execution Metadata.** Under budget pressure (lower effort → hold cases → reduce parallelism) or on refusal (record it, step down model tiers, or escalate to `NEEDS_HUMAN_*`), record any model substitution in `cases/<id>/audit/`.
+Light stages are pinned to `sonnet` so an Opus lead session does not run search, tracing and translation on Opus; the heavy-reasoning stages `inherit` the session's model so they get Opus when it is there and still run where only Sonnet is (`opus` / `sonnet` / `haiku` / `inherit` are family aliases; versioned IDs are rejected by `validate.py`). On Antigravity, `scripts/sync-agy-agents.py` rewrites `model:` to `pro` or `inherit`, since Antigravity does not resolve Claude family aliases. **The model that actually ran is recorded in each findings file's `model:` frontmatter key and surfaced in the report's Execution Metadata.** Under budget pressure (lower effort → hold cases → reduce parallelism) or on refusal (record it, step down model tiers, or escalate to `NEEDS_HUMAN_*`), record any model substitution in `cases/<id>/audit/`.
 
 ## Failure handling, Escalation & Learning loop
 
@@ -346,5 +346,5 @@ Light stages are pinned to `sonnet` so an Opus lead session does not run search,
 
 ## Antigravity host notes (`agy`)
 
-- **Subagent tools, models, and Orchestrator (Argon)**: `plugins/janus/agents/*.md` declare Claude Code tool names and `sonnet`. Before running on Antigravity, run `python3 scripts/sync-agy-agents.py` to generate `.agents/agents/` overrides (`model: pro` for heavy stages, `inherit` for light stages) and `.agents/rules/janus-orchestrator.md` (two-phase Planner/Executor split and `invoke_subagent` `Model` table; source in `plugins/janus/rules/AGENTS.md`).
+- **Subagent tools, models, and Orchestrator (Argon)**: `plugins/janus/agents/*.md` declare Claude Code tool names and `sonnet` / `inherit`. Before running on Antigravity, run `python3 scripts/sync-agy-agents.py` to generate `.agents/agents/` overrides (`model: pro` for heavy stages, `inherit` for light stages) and `.agents/rules/janus-orchestrator.md` (two-phase Planner/Executor split and `invoke_subagent` `Model` table; source in `plugins/janus/rules/AGENTS.md`).
 - **Quota / mid-stage recovery**: If a subagent stops mid-stage (e.g., `429 RESOURCE_EXHAUSTED` after completing MCP queries), launch a replacement subagent with the stopped subagent's `transcript.jsonl` path so it writes and lints `findings/*.md` / `results/*.md` without repeating MCP calls.

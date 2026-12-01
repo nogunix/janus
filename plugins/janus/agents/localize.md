@@ -94,8 +94,11 @@ so there is never a reason to recompute one while translating.
 
 ### 6. Japanese prose quality rules
 
-The report will be checked by `prosecheck.py` (the ja-technical-writing
-rules in `textlintrc.json`, via the claude CLI or textlint). Follow these rules to pass on the first try:
+The report will be checked by `prosecheck.py` — four deterministic,
+offline rules (である/ですます mixing, sentences over 120 characters,
+4+ 読点, half-width katakana) whose limits it reads from
+`textlintrc.json`, plus the rest of the ja-technical-writing preset when
+textlint happens to be installed. Follow these rules to pass on the first try:
 
 **`scripts/textlintrc.json` is the authority on prose style, not your
 brief.** The gate reads the preset; a brief does not. So if a brief tells
@@ -139,9 +142,20 @@ report:
 - **After a synthesize revision** — the brief lists the English
   sections synthesize changed. Re-translate exactly those sections from
   `synthesis-en.md` and leave the rest of `synthesis.md` as it is.
-- **`C2/prose`** — the defect is in your Japanese, not in the English
-  draft, so the lead sends it to you directly. Rewrite only the quoted
-  lines to satisfy the rules in step 6, keeping their meaning.
+- **Short-circuit send-back (`C2/prose`, or a translation-only
+  `C1/link`)** — the defect is in your Japanese, not in the English
+  draft, so the lead sends it to you directly and synthesize is **not**
+  re-run. `C2/prose`: rewrite only the quoted lines to satisfy the rules
+  in step 6, keeping their meaning. Translation-only `C1/link`: the same
+  link resolves in `synthesis-en.md` but not in `synthesis.md` — you
+  altered a target or fragment while translating; restore it from the
+  English draft and the anchor map. If the link is equally broken in
+  `synthesis-en.md`, it is not yours: say so in your SendMessage and
+  leave it for a synthesize round.
+  Because synthesize does not run, nobody else updates the report's
+  `Review rounds` figure: set it in `synthesis.md` to the round count
+  `sendback.py status cases/<id>` prints, or `reportlint.py` fails the
+  report against the ledger.
 
 Steps 3–5 (structure, verbatim quotes, anchor-map links) apply to every
 section you touch.
@@ -175,8 +189,10 @@ produced a whole-report rewrite round before. If it reports a flood of
 `no-mix-dearu-desumasu` FAILs, read its `hint:` line before rewriting
 anything: a `Total: である : 0` means you wrote consistently in the
 wrong polarity, which is one preset-level fix, not a hundred sentence
-fixes. A notice (no backend available) is **not** a pass — say so in
-your completion notice so the lead knows the prose went unchecked.
+fixes. The four core rules always run — there is no backend to be
+missing — so a `notice:` here means the check was skipped outright (no
+case.yaml, `report_language` not `ja`, no report yet), which is **not**
+a pass: say so in your completion notice.
 
 `reportlint.py` guards the structure you must not have translated: a
 section heading, an `Achieved` / `Partial` / `Not achieved` verdict, or

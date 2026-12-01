@@ -20,7 +20,7 @@ When running JANUS under Google Antigravity (`agy`) with **Orchestrator (Argon)*
 
 ### Phase 3 — Quality Check & Handoff (Step 7)
 - **Planner (Argon)**: Inspects `gates.py` output and evaluates judgment gates **C1 (GROUNDING)** and **C2 (COMPLETENESS & FIDELITY)** on `cases/<id>/results/synthesis.md`, then calls `exit_plan_mode` to either:
-  - Record send-back sub-codes (`python3 plugins/janus/skills/janus/scripts/sendback.py record cases/<id> <sub-code> ...`) and re-invoke `synthesize` / `localize`, OR
+  - Record send-back sub-codes (`python3 plugins/janus/skills/janus/scripts/sendback.py record cases/<id> <sub-code> ...`) and re-invoke `synthesize` / `localize` (on a `report_language: ja` case, `C2/prose` and translation-only `C1/link` short-circuit to `localize` alone — `synthesize` is not re-run), OR
   - Write `review-queue/DONE_<id>.md` (or `review-queue/NEEDS_HUMAN_<id>.md`) and close `cases/<id>/case.yaml` via `python3 plugins/janus/skills/janus/scripts/chain.py close cases/<id>` (or `--status needs_human`).
 
 ## 2. Hybrid Subagent Model Table (`invoke_subagent`)
