@@ -21,7 +21,6 @@ Usage:
 from __future__ import annotations
 
 import re
-import shutil
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -81,8 +80,14 @@ def main() -> int:
     print(f"Synced {count} Antigravity agent definitions to {OUT_DIR.relative_to(REPO_ROOT)}")
     if RULES_SRC.exists():
         RULES_OUT.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(RULES_SRC, RULES_OUT)
+        rule_text = RULES_SRC.read_text(encoding="utf-8")
+        if not rule_text.startswith("---\n"):
+            rule_text = f"---\ntrigger: always_on\n---\n\n{rule_text}"
+        RULES_OUT.write_text(rule_text, encoding="utf-8")
         print(f"Synced Orchestrator rule to {RULES_OUT.relative_to(REPO_ROOT)}")
+    elif RULES_OUT.exists():
+        RULES_OUT.unlink()
+        print(f"Removed stale Orchestrator rule at {RULES_OUT.relative_to(REPO_ROOT)}")
     return 0
 
 

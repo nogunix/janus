@@ -12,9 +12,9 @@ When running JANUS under Google Antigravity (`agy`) with **Orchestrator (Argon)*
 - **Planner (Argon)**: Once the user approves the pipeline, prepares stage briefs (including relevant `janus-lessons`, `ocp-triage-heuristics`, platform reference paths, and the verbatim Stage contract) and calls `exit_plan_mode`.
 - **Executor**:
   1. Launches approved static stages concurrently via `invoke_subagent` using the **Hybrid Subagent Model Table** below.
-  2. On wakeup, checks `ls cases/<id>/findings/*.md` and runs `python3 plugins/janus/skills/janus/scripts/findings.py digest cases/<id>`.
+  2. On wakeup, verify via `ls cases/<id>/findings/*.md` that **all** composed static stages have written their findings (if any composed stages are still running, wait for them to finish, or explicitly record timed-out stages before proceeding), then run `python3 plugins/janus/skills/janus/scripts/findings.py digest cases/<id>`.
   3. Hands back (`enter_plan_mode` / `[plan review]`) to Planner if:
-     - `iac-author` completed and `lab-verify` is in the pipeline (Step 4 dynamic stage approval gate), OR
+     - `iac-author` completed and `lab-verify` is in the pipeline with human approval still pending (i.e. `review-queue/APPROVE_<id>.md` is not yet approved and `lab-verify` has not run — Step 4 dynamic stage approval gate; after an approved `lab-verify` run completes, proceed to synthesis), OR
      - `findings.py digest` reveals stage failures, `lint FAIL`, or follow-up gap signals (`github-trace`, `jira-trace`, `source-trace`, supplemental searches) requiring judgment (Step 5).
   4. Otherwise, seals and locks the evidence chain (`chain.py verify cases/<id>`, `chain.py seal cases/<id>`, `chain.py lock cases/<id>`), generates the anchor map (`anchors.py cases/<id>/findings/`), invokes `synthesize` (`Model: "pro"`), invokes `localize` (`Model: "inherit"`, when `report_language` ≠ `en`), runs `python3 plugins/janus/skills/janus/scripts/gates.py cases/<id>`, and hands back (`enter_plan_mode`) to Planner for Step 7 judgment review.
 
