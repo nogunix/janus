@@ -237,6 +237,35 @@ def validate_skill_references(plugin_dir: Path) -> None:
 REPORT_TEMPLATES = ("artifact", "theme")
 
 
+def _extract_h2_section(skeleton: str, needle: str) -> str:
+    """Return the body of the first `## …` section whose title contains `needle`."""
+    lines = skeleton.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        m = re.match(r"^##\s+(.+?)\s*$", line)
+        if m:
+            if start is not None:
+                return "\n".join(lines[start:i])
+            if needle.lower() in m.group(1).strip().lower():
+                start = i + 1
+    return "\n".join(lines[start:]) if start is not None else ""
+
+
+def _first_table_keys(section_text: str) -> set[str]:
+    """First-column cell values (lowercased) from the first markdown table."""
+    keys: set[str] = set()
+    in_table = False
+    for line in section_text.splitlines():
+        if line.lstrip().startswith("|"):
+            in_table = True
+            m = re.match(r"^\s*\|\s*([^|]+?)\s*\|", line)
+            if m:
+                keys.add(m.group(1).strip().lower())
+        elif in_table:
+            break
+    return keys
+
+
 def validate_report_templates(plugin_dir: Path) -> None:
     """Each mode's report template must carry every section and Execution
     Metadata row reportlint.py requires for that mode, and synthesize must
@@ -275,12 +304,9 @@ def validate_report_templates(plugin_dir: Path) -> None:
         for section in wanted:
             if not any(section.lower() in h for h in headings):
                 error(f"{rel(tpl)} skeleton lacks the '## {section}' section reportlint.py requires")
-        rows = {
-            c.strip().lower()
-            for c in re.findall(r"^\|\s*([^|]+?)\s*\|", skeleton, re.M)
-        }
+        meta_rows = _first_table_keys(_extract_h2_section(skeleton, "Execution Metadata"))
         for metric in rl.METRICS:
-            if metric not in rows:
+            if metric not in meta_rows:
                 error(f"{rel(tpl)} skeleton lacks the Execution Metadata row '{metric}'")
 
 

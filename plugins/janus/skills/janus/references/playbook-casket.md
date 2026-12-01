@@ -147,11 +147,12 @@ h. **RHCOS packages**: `rpm_source(package, version)` (source or binary
 CVE / fix tracing: `resolve_repo`/`resolve_component` first, then
 `grep`/`read_file` the fix commit's diff; infer the *vulnerable* pre-fix
 code backward from the switch/if the fix added. casket may not have the
-pre-fix build — bracket it. **HIGH negative via cross-version
-byte-identity**: if the relevant code is byte-identical at versions that
-bracket the target (e.g. 5.14 ≡ 6.12 bracket 6.2.9), the logic is
-unchanged across it — a valid, shippable "no change / no defect here" at
-HIGH confidence.
+pre-fix build — bracket it. **Bracketing snapshots**: if the relevant
+code is byte-identical at versions that bracket the target (e.g. 5.14 ≡
+6.12 bracketing 6.2.9), report it as "unchanged at the bracketing
+snapshots" (REASONED for the intermediate target, not proof of "no
+defect" — inspect the target's own source before reporting HIGH
+confidence, or record the target build as a gap).
 
 ## Shipped-content questions (steps 5b–5c)
 

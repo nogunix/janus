@@ -2363,6 +2363,71 @@ def test_pipeline():
               "agy workflow: fan-out -> status -> freeze -> synthesize -> gates")
 
 
+def test_validate_progressive_disclosure():
+    import contextlib, io, shutil
+
+    val = load("validate", Path(__file__).resolve().parent)
+
+    def run_check(fn, plugin_copy):
+        orig_root = val.REPO_ROOT
+        val.REPO_ROOT = plugin_copy.parent.parent
+        val.errors.clear()
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                fn(plugin_copy)
+            return list(val.errors)
+        finally:
+            val.REPO_ROOT = orig_root
+            val.errors.clear()
+
+    with tempfile.TemporaryDirectory() as td:
+        pdir = Path(td) / "plugins" / "janus"
+        shutil.copytree(PLUGIN, pdir)
+
+        check(not run_check(val.validate_skill_references, pdir),
+              "validate_skill_references: clean repo copy passes")
+        check(not run_check(val.validate_report_templates, pdir),
+              "validate_report_templates: clean repo copy passes")
+        check(not run_check(val.validate_okp_doc_id_sync, pdir),
+              "validate_okp_doc_id_sync: clean repo copy passes")
+
+        # 1. Orphan reference file is rejected
+        orphan = pdir / "skills" / "janus" / "references" / "orphan-test.md"
+        orphan.write_text("# orphan\n")
+        errs = run_check(val.validate_skill_references, pdir)
+        check(any("orphan-test.md" in e for e in errs),
+              "validate_skill_references: unreferenced file fails")
+        orphan.unlink()
+
+        # 2. Broken reference from an agent prompt is rejected
+        ds = pdir / "agents" / "doc-search.md"
+        orig_ds = ds.read_text()
+        ds.write_text(orig_ds + "\nRead `references/missing-playbook.md`.\n")
+        errs = run_check(val.validate_skill_references, pdir)
+        check(any("missing-playbook.md" in e for e in errs),
+              "validate_skill_references: missing agent reference fails")
+        ds.write_text(orig_ds)
+
+        # 3. Misplaced Execution Metadata metric row (moved to another table) fails
+        tpl = pdir / "skills" / "janus" / "references" / "report-template-artifact.md"
+        orig_tpl = tpl.read_text()
+        moved = orig_tpl.replace("| Gaps |", "| Other |", 1).replace(
+            "## Stages Used\n", "## Stages Used\n| Gaps | 0 |\n", 1
+        )
+        tpl.write_text(moved)
+        errs = run_check(val.validate_report_templates, pdir)
+        check(any("Execution Metadata row 'gaps'" in e for e in errs),
+              "validate_report_templates: metric moved outside Execution Metadata fails")
+        tpl.write_text(orig_tpl)
+
+        # 4. Duplicate okp doc_id format outside playbook-okp.md fails
+        ds.write_text(orig_ds + "\nCopy: `/errata/{RHSA-YYYY:NNNNN}/`\n")
+        errs = run_check(val.validate_okp_doc_id_sync, pdir)
+        check(any("/errata/{RHSA-YYYY:NNNNN}/" in e for e in errs),
+              "validate_okp_doc_id_sync: duplicated doc_id format outside playbook fails")
+        ds.write_text(orig_ds)
+
+
 def main():
     test_chain()
     test_lock()
@@ -2388,6 +2453,7 @@ def main():
     test_gslides()
     test_jpfont()
     test_pipeline()
+    test_validate_progressive_disclosure()
     if failures:
         print(f"{len(failures)} self-test(s) failed")
         return 1

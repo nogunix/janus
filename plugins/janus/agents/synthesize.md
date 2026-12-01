@@ -257,6 +257,18 @@ Rerun until the three are clean, then SendMessage. `urlcheck.py`,
   cases from review discussion (e.g. behavior across a daemon restart)
   as remaining constraints.
 
+## Resilience: large finding sets
+
+Cases with multiple hops or supplements (both `artifact` and `theme`
+modes) can produce 15–25+ findings. To avoid stalling:
+1. **Plan the structure first** — map which findings go into each
+   section before writing prose.
+2. **Write section by section** to completion rather than holding the
+   entire report in working memory.
+3. **Supplement file links** — link supplement findings (e.g. `F20+`) to
+   their supplement file (`../findings/<stage>-<source>-supplement.md#<slug>`),
+   never to the parent stage file; identity is always `<stage/file> + F<N>`.
+
 ## Revision mode
 
 A brief naming gate sub-codes is a **revision**: read

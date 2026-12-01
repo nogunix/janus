@@ -69,7 +69,7 @@ the same as artifact mode — spelled out in full below.
 Theme-mode hypotheses are strategy recommendations, not root causes.
 Each hypothesis is a strategic option or architectural pattern, ranked
 by evidence strength. The same ranking rules apply: HIGH requires
-convergent evidence from 2+ sources/stages.
+convergent evidence from 2+ stages (see `synthesize.md`).
 
 ### H1: <strategy title> (Confidence: HIGH/MEDIUM/LOW)
 **Evidence:**
@@ -157,24 +157,3 @@ pricing findings with source URLs.
 Questions are always present. Comparison Tables, Architecture / Design
 Analysis, and Cost / Impact Analysis are included only when findings
 support them — do not generate empty sections.
-
-## Resilience: large finding sets
-
-Theme-mode cases routinely produce 15–25 findings across multiple
-supplement files. To avoid stalling on large cases:
-
-1. **Plan the structure first.** Before writing any prose, list the
-   sections you will include and which findings map to each. Write
-   this plan as a comment to yourself (not in the report). This
-   prevents mid-report restructuring that causes stalls.
-2. **Write section by section.** Write each section to completion
-   before moving to the next. Do not attempt to hold the entire
-   report in working memory before writing.
-3. **Supplement file links.** Supplement files use the parent stage
-   name with a suffix: `../findings/doc-search-mslearn-supplement.md`.
-   Build the `#fragment` from the supplement file's own headings,
-   not from the parent file's headings.
-4. **Finding number uniqueness.** Finding numbers are globally unique
-   within a case. When referencing F20 from a supplement file, the
-   link target is the supplement file, not the parent: e.g.
-   `[F20](../findings/doc-search-slack-supplement.md#f20-<slug>)`.

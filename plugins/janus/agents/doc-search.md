@@ -219,5 +219,6 @@ every source:
   Gaps**; the lead launches jira-trace with it.
 - No hit anywhere → recording "does not exist" → a negative stands only
   after the live server for that content type (rh-docs for docs,
-  rh-security-mcp for CVE / errata) also has nothing, or is recorded as
-  not connected; otherwise it is a corpus gap.
+  rh-security-mcp for CVE / errata) is connected and also returns
+  nothing; if the live server is not connected, record a corpus gap
+  instead.
