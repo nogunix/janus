@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Generate Antigravity-compatible agent definitions under .agents/agents/.
+"""Generate Antigravity-compatible agent definitions and rules under .agents/.
 
 plugins/janus/agents/*.md use Claude Code tool names (Read, Write, Edit, Bash,
-Glob, Grep, SendMessage, mcp__*) and are validated for Claude Code by
-scripts/validate.py. Antigravity (`agy`) resolves each entry in `tools:`
+Glob, Grep, SendMessage, mcp__*) and `model: inherit` / `model: sonnet`, validated for Claude Code
+by scripts/validate.py. Antigravity (`agy`) resolves each entry in `tools:`
 against its internal component registry and rejects Claude Code tool names.
 
 This script reads plugins/janus/agents/*.md and writes Antigravity overrides
 to .agents/agents/<name>.md and .agents/agents/<name>/agent.md (which are
 gitignored via `/.agents/` in .gitignore), mapping `tools:` to Antigravity's
-native component names and enabling `inheritMcp: true`. `model:` is
-rewritten to `inherit`: the plugin pins light stages to the Claude family
-alias `sonnet`, which Antigravity's model tiers do not resolve.
+native component names, enabling `inheritMcp: true`, and rewriting `model:`
+(since Antigravity does not resolve Claude family aliases like `sonnet`) to
+`pro` for heavy-reasoning agents (`PRO_AGENTS`) and `inherit` for light stages.
+It also copies plugins/janus/rules/AGENTS.md to .agents/rules/janus-orchestrator.md.
 
 Usage:
     python3 scripts/sync-agy-agents.py
@@ -20,11 +21,16 @@ Usage:
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = REPO_ROOT / "plugins" / "janus" / "agents"
 OUT_DIR = REPO_ROOT / ".agents" / "agents"
+RULES_SRC = REPO_ROOT / "plugins" / "janus" / "rules" / "AGENTS.md"
+RULES_OUT = REPO_ROOT / ".agents" / "rules" / "janus-orchestrator.md"
+
+PRO_AGENTS = {"crash-analyze", "lab-verify", "synthesize", "self-improver", "upstream-adviser"}
 
 AGY_TOOLS = (
     "[send_message, view_file, search_web, schedule, generate_image, "
@@ -46,7 +52,7 @@ When running inside Google Antigravity (`agy`), use the native Antigravity tool 
 FRONTMATTER_RE = re.compile(r"^---\n(.*?\n)---\n(.*)$", re.S)
 
 
-def convert_agent_markdown(text: str) -> str:
+def convert_agent_markdown(text: str, agent_name: str = "") -> str:
     m = FRONTMATTER_RE.match(text)
     if not m:
         raise ValueError("Missing YAML frontmatter")
@@ -57,7 +63,8 @@ def convert_agent_markdown(text: str) -> str:
         fm,
         flags=re.M,
     )
-    fm_new = re.sub(r"^model:.*$", "model: inherit", fm_new, flags=re.M)
+    target_model = "pro" if agent_name in PRO_AGENTS else "inherit"
+    fm_new = re.sub(r"^model:.*$", f"model: {target_model}", fm_new, flags=re.M)
     return f"---\n{fm_new}---\n\n{AGY_TOOL_NOTE}\n{body.lstrip()}"
 
 
@@ -65,13 +72,17 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     count = 0
     for src in sorted(SRC_DIR.glob("*.md")):
-        converted = convert_agent_markdown(src.read_text(encoding="utf-8"))
+        converted = convert_agent_markdown(src.read_text(encoding="utf-8"), src.stem)
         (OUT_DIR / f"{src.stem}.md").write_text(converted, encoding="utf-8")
         sub_dir = OUT_DIR / src.stem
         sub_dir.mkdir(parents=True, exist_ok=True)
         (sub_dir / "agent.md").write_text(converted, encoding="utf-8")
         count += 1
     print(f"Synced {count} Antigravity agent definitions to {OUT_DIR.relative_to(REPO_ROOT)}")
+    if RULES_SRC.exists():
+        RULES_OUT.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(RULES_SRC, RULES_OUT)
+        print(f"Synced Orchestrator rule to {RULES_OUT.relative_to(REPO_ROOT)}")
     return 0
 
 
