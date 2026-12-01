@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+language: "ja-JP"
+early_access: false
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+
+  path_filters:
+    - "!CHANGELOG.md"
+    - "!**/*.svg"
+    - "!**/*.pptx"
+
+  path_instructions:
+    - path: "{plugins/janus/skills/janus/scripts,plugins/janus/hooks,scripts}/**/*.py"
+      instructions: |
+        - Scripts must remain Python standard-library-only (no third-party packages; CI runs offline with no install step).
+        - Integrity and gate checks must fail open when a negative cannot be proven (e.g., unreachable network or SSO-gated URLs downgrade to a notice rather than failing).
+        - Never hardcode versioned model IDs (`claude-<family>-<N>`); use family aliases (`opus`, `sonnet`, `haiku`, `inherit`) only.
+        - Preserve security boundaries in `secret-safety.py`, `evidence-lock.py`, `evidence-shell.py`, and `evidence-chain.py`.
+
+    - path: "plugins/janus/agents/**/*.md"
+      instructions: |
+        - `model:` in frontmatter must be a family alias (`opus`, `sonnet`, `haiku`, `inherit`), never a versioned model ID.
+        - Tool grants for Terraform and Ansible MCP servers must be explicitly enumerated, never wildcarded (`mcp__terraform__*` and executing ansible tools such as `ansible_navigator` / `ade_setup_environment` are forbidden).
+        - Adding or removing an agent stage requires corresponding updates in `plugins/janus/skills/janus/SKILL.md`, `README.md`, and `plugins/janus/plugin.json`.
+        - Agent-to-agent prompt instructions should be written in English.
+
+    - path: "plugins/janus/skills/**/{SKILL.md,references/**/*.md}"
+      instructions: |
+        - Keep `SKILL.md` lean; move conditional or detailed documentation to `references/` and ensure every file in `references/` is explicitly named in its `SKILL.md`.
+        - References to another skill's files must use `<skill>/references/...` rather than bare `references/...`.
+        - Never include versioned model IDs (`claude-<family>-<N>`).
+
+    - path: "plugins/janus/{.claude-plugin/,}plugin.json"
+      instructions: |
+        - Ensure `plugins/janus/.claude-plugin/plugin.json` and `plugins/janus/plugin.json` keep identical `version` values.
+        - Any version bump must have a matching section in `CHANGELOG.md` in the same commit/PR.
+
+    - path: ".github/workflows/**"
+      instructions: |
+        - Keep CI offline and stdlib-only (`python3 scripts/validate.py` and `python3 scripts/selftest.py`).
+
+  tools:
+    ruff:
+      enabled: true
+    shellcheck:
+      enabled: true
+    yamllint:
+      enabled: true
+    actionlint:
+      enabled: true
+    gitleaks:
+      enabled: true
+    markdownlint:
+      enabled: false
+
+chat:
+  auto_reply: true
