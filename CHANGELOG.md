@@ -2,6 +2,177 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.0.0 — 2026-12-01
+
+**JANUS 1.0: one pipeline, two hosts, with the lead's mechanics in a
+script.** The design stays the same: findings files are the data plane,
+Basis labels, the append-only evidence chain and locks,
+`iac-author | [approve] lab-verify`, English `synthesize` → `localize`,
+and stdlib-only offline CI. 1.0.0 changes how it runs. The same safety
+boundary is enforced on Claude Code and Antigravity. The lead's
+mechanical steps are now a CLI, follow-ups run on a budget instead of a
+fixed cap, agent prompts load tool mechanics on demand, and two new
+stages reach the kernel mailing lists and a live cluster (read-only).
+This release covers the modernization epic (#12): PRs #5, #6, #13, #16,
+#17 and #18.
+
+### Dual-host safety boundary and sync (Phase 1, #5, #6)
+
+- **`hooks/mcp-boundary.py`** (new PreToolUse hook on every MCP call).
+  Antigravity calls MCP tools through `call_mcp_tool`, which skips the
+  agents' static `tools:` grants. The hook enforces one boundary on both
+  hosts (`mcp__<server>__<tool>` and `call_mcp_tool` / `mcp_*`):
+  - it denies executing or mutating tools: `ansible_navigator`,
+    `ade_setup_environment`, Terraform enterprise run/workspace tools,
+    Atlassian `executeWrite` / `executeDestructive`, GitHub writes, AWS
+    `aws___call_aws` / `aws___run_script`, AWS Support case writes, and
+    Kubernetes/OpenShift mutations and pod launches;
+  - it denies credential reads that a grant list cannot see:
+    `configuration_view` (a kubeconfig dump) and `resources_get` /
+    `resources_list` on `Secret`, OAuth-token and similar kinds.
+- **`scripts/sync-agy-agents.py`** treats the Claude Code files as the
+  only source. `--tracked` regenerates `plugins/janus/plugin.json` and
+  `plugins/janus/hooks.json`, and `--check` reports drift. The default
+  mode also writes the gitignored `.agents/` overrides. In those,
+  `model:` is `pro` for heavy stages and `inherit` for the rest.
+- **`rules/AGENTS.md`** (new): the Antigravity Orchestrator (Argon)
+  Planner/Executor split, plus the Hybrid Subagent Model Table for
+  `invoke_subagent`.
+- **`validate.py`**: `validate_dual_host_sync()` fails the build on drift.
+
+### Offline prose check and model changes (Phase 2, #13)
+
+- **`prosecheck.py` is now stdlib Python, deterministic and offline.** It
+  implements the four core ja-technical-writing rules itself: である /
+  ですます mixing, sentences over 120 characters, 4+ 読点, and half-width
+  katakana. Limits and the preferred style come from `textlintrc.json`.
+  Blockquotes, code, inline code, tables, headings and HTML are never
+  flagged. **The `claude` / `agy` CLI backend is removed.** textlint
+  stays as an optional second backend: silent when absent, a warning
+  when broken, and its findings on the core rules are dropped as
+  duplicates. CLI, output format and exit codes are unchanged.
+- **Model changes**: `synthesize`, `self-improver` and
+  `upstream-adviser` move from `sonnet` to `inherit`, so they run on the
+  session's model. `localize` stays on `sonnet`.
+- **Localize short-circuit**: on a Japanese report, a `C2/prose` or a
+  translation-only `C1/link` send-back goes to localize alone.
+  synthesize is not re-run.
+
+### Mechanical `pipeline.py` and a budgeted convergence loop (Phase 3, #16)
+
+- **`scripts/pipeline.py`** (new) has five subcommands:
+  - `init` writes and seals `case.yaml`, runs caselint, and prints the
+    composition;
+  - `brief` renders the Stage contract from SKILL.md verbatim into
+    `audit/briefs/`, with paths resolved;
+  - `status` shows the findings on disk, the budget and the digest;
+  - `freeze` runs lint, chain verify, writes `audit/anchor-map.tsv`,
+    then seals and locks;
+  - `handoff` checks the review-queue file (plus `gates.py` and the
+    send-back ledger for `done`), then runs `chain.py close`.
+
+  The lead keeps every judgment call. On a refusal it prints
+  `REFUSED: <what to do instead>`.
+- **Budgeted convergence loop** replaces the fixed 1-round / 2-stage
+  follow-up cap. Each follow-up is a hop from the stage whose gap it
+  closes (`brief --after P` / `--supplement-of P`). The loop stops at
+  the first of:
+  - every primary objective has VERIFIED evidence;
+  - `max_stage_runs` investigation runs are spent;
+  - the next hop would exceed `max_depth`;
+  - no routable gap remains.
+
+  `brief` refuses an over-budget hop, and that gap goes into the report.
+- **`scripts/agy_pipeline_workflow.py`** (new) runs Phase 2 on
+  Antigravity as one `run_workflow`: parallel briefs and subagents →
+  status → freeze → synthesize [→ localize] → `gates.py`. It hands back
+  to the Planner (exit 3) whenever judgment is needed. Use `--resume`,
+  `--accept-gaps` and `--dry-run` as needed.
+- **`references/pipeline-cli.md`** (new) documents flags, exit codes and
+  budget accounting.
+
+### Progressive-disclosure playbooks and report templates (Phase 4, #18)
+
+- New on-demand references in `skills/janus/references/`:
+  `playbook-okp.md`, `playbook-rh-security.md`, `playbook-casket.md`,
+  `report-template-artifact.md`, `report-template-theme.md` and
+  `report-revision.md`. doc-search, source-trace and synthesize are
+  roughly halved. Every rule an agent applies on every run stays in the
+  agent; only tool mechanics moved.
+- `pipeline.py brief` passes each stage its playbook paths. synthesize
+  gets only the template for the case's `mode:`.
+- **`okp-doc-search` now points at `playbook-okp.md`**, the single home
+  of the okp-mcp mechanics and the doc_id table.
+- **`validate.py`**:
+  - `validate_skill_references()` also covers `agents/*.md`;
+  - `validate_okp_doc_id_sync()` fails on a doc_id table outside the
+    playbook;
+  - the new `validate_report_templates()` checks both templates against
+    reportlint's sections and Execution Metadata rows;
+  - selftest gains `test_validate_progressive_disclosure`.
+
+### New stages: lore-trace and cluster-diag; OpenTofu (Phase 5, #17)
+
+- **`lore-trace`** (new, conditional, read-only, `lore` track) checks
+  upstream kernel patches, `Fixes:` chains, series history, -stable
+  backport and fix status, and LKML review threads through the
+  kernel-lore MCP. Its grants are enumerated, and the LLM-sampling tools
+  are left out. upstream-adviser gains a lore existing-coverage check
+  for kernel targets.
+- **`cluster-diag`** (new, live read, `cluster` track) reads events, pod
+  and node logs, kubelet stats, non-secret resources, alerts/silences
+  and Prometheus queries through openshift-mcp (`openshift-mcp` or
+  `openshift-mcp-server`). Its gate is the step-2 approval naming the
+  cluster context and API server. `review-queue/APPROVE_<id>.md` stays
+  reserved for lab-verify. Three layers keep it read-only:
+  - `validate_cluster_read_grants()` allowlists the read tools and bars
+    `configuration_view` under every server name;
+  - `mcp-boundary.py` denies mutations and credential reads when the
+    tool is called;
+  - the stage verifies the API server before its first query.
+- **iac-author** gains the OpenTofu registry tools alongside Terraform
+  and records `cli: terraform|tofu`. lab-verify runs the same binary.
+- The pipeline now has eleven stages. With the two periodic agents,
+  the plugin ships 13 agents.
+
+### Documentation (Phase 6, #11)
+
+- CLAUDE.md, README and `.coderabbit.yaml` are aligned with the 1.0.0
+  architecture:
+  - pipeline diagram, stage roster and agent counts;
+  - `pipeline.py` and the budget loop;
+  - dual-host sync and `mcp-boundary.py`;
+  - the eight `gates.py` checks (approvalcheck was missing from the
+    "seven");
+  - the full selftest list;
+  - Antigravity `run_workflow` usage;
+  - the cluster-diag exception in the safety invariants.
+- `marketplace.json` no longer says "9 pipeline agents", and the plugin
+  description no longer describes prosecheck as textlint-backed.
+
+### Behaviour changes and migration notes
+
+- **New `case.yaml` fields**, all checked by `caselint.py`:
+  - `max_stage_runs` (default `8`) and `max_depth` (default `3`): a
+    value that is not a positive integer FAILs;
+  - `cluster_context`: required with the `cluster` track, FAIL without
+    it.
+
+  Existing cases without them get the defaults.
+- **New tracks**: `lore` (lore-trace) and `cluster` (cluster-diag).
+  Register `kernel-lore` and `openshift-mcp` (run with `--read-only`) to
+  use them. The OpenTofu MCP server is registered as `opentofu`.
+- **Follow-up limits moved.** Runs that relied on "one follow-up round"
+  now continue until the budget or depth runs out. Lower
+  `max_stage_runs` in `case.yaml` to restore a tighter limit.
+- **prosecheck no longer needs the claude CLI** or network access, and
+  Japanese cases get a real verdict in CI and on air-gapped installs.
+- **Model cost**: under an Opus lead, synthesize, self-improver and
+  upstream-adviser now run on Opus.
+- **Antigravity users**: after updating, run `python3
+  scripts/sync-agy-agents.py` to regenerate `.agents/`. Never hand-edit
+  `plugins/janus/plugin.json` or `plugins/janus/hooks.json`.
+
 ## 0.56.0 — 2026-11-18
 
 **Cases now actually reach `status: done`.** Step 7 wrote

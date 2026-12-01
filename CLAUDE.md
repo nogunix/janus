@@ -13,17 +13,25 @@ this repo means editing agent/skill prompts far more often than code.
 ## Commands
 
 ```bash
-python3 scripts/validate.py    # repo consistency checks — run before every commit
-python3 scripts/selftest.py    # offline self-tests for the plugin's bundled scripts
+python3 scripts/validate.py              # repo consistency checks — run before every commit
+python3 scripts/selftest.py              # offline self-tests for the plugin's bundled scripts
+python3 scripts/sync-agy-agents.py --check    # Antigravity manifest/hooks in sync (validate.py runs it too)
+python3 scripts/sync-agy-agents.py --tracked  # regenerate them after editing plugin.json or hooks/hooks.json
 ```
 
-`.github/workflows/ci.yml` runs exactly these two on every push and PR.
-Both are stdlib-only and offline (no network, no MCP servers).
+`.github/workflows/ci.yml` runs `validate.py` and `selftest.py` on every
+push and PR; `validate.py`'s `validate_dual_host_sync()` covers the
+`--check`. All are stdlib-only and offline (no network, no MCP servers).
 
-`selftest.py` has no test filter. To run one test function in isolation
-(`test_chain`, `test_lock`, `test_quotecheck`, `test_urlcheck`,
-`test_versioncheck`, `test_linkcheck`, `test_anchors`, `test_prosecheck`,
-`test_gates`, `test_findings`, `test_gslides`, `test_jpfont`, `test_pipeline`):
+`selftest.py` has no test filter. Its test functions are `test_chain`,
+`test_findings_truncation_hook`, `test_retire`, `test_evidence_drift_hook`,
+`test_lock`, `test_evidence_shell_hook`, `test_approvalcheck`,
+`test_hook_error_log`, `test_quotecheck`, `test_urlcheck`,
+`test_versioncheck`, `test_caselint`, `test_linkcheck`, `test_anchors`,
+`test_prosecheck`, `test_reportlint`, `test_sendback`, `test_gates`,
+`test_findings`, `test_gslides`, `test_jpfont`, `test_close`,
+`test_mcp_boundary_hook`, `test_pipeline` and
+`test_validate_progressive_disclosure`. To run one in isolation:
 
 ```bash
 python3 -c "
@@ -35,14 +43,11 @@ m.test_chain(); print('failures:', m.failures)
 ```
 
 The integrity scripts are also CLIs, run against a case directory
-(`gates.py` runs all seven step-7 checks in one call and prints only what
+(`gates.py` runs all eight step-7 checks in one call and prints only what
 is not a clean pass; `caselint.py` runs at intake, before any stage).
-`pipeline.py` wraps the lead's mechanical steps around them — case
-creation, deterministic stage briefs (into `audit/briefs/`), the
-stage-run budget (`max_stage_runs` / `max_depth` in `case.yaml`), the
-fan-in freeze that writes `audit/anchor-map.tsv`, and the handoff close;
-`agy_pipeline_workflow.py` is the same Phase 2 as an Antigravity
-`run_workflow` template:
+`pipeline.py` wraps the lead's mechanical steps around them (see
+Architecture), and `agy_pipeline_workflow.py` runs the same Phase 2 as an
+Antigravity `run_workflow` template:
 
 ```bash
 python3 plugins/janus/skills/janus/scripts/pipeline.py init <id> --mode theme|artifact [--theme ...] [--tracks a,b]
@@ -86,9 +91,14 @@ each agent in `plugins/janus/agents/` is one **stage**. Stages never call
 each other — they are connected only by files on disk.
 
 ```
-{ doc-search, source-trace, crash-analyze,
-  iac-author | [human-approved] lab-verify } | synthesize
+{ doc-search, source-trace, crash-analyze, cluster-diag,
+  iac-author | [human-approved] lab-verify }
+  [+ github-trace / jira-trace / lore-trace follow-ups, budgeted]
+  | synthesize [| localize]
 ```
+
+13 agents ship: 11 pipeline stages (the diagram) plus two periodic
+agents outside it.
 
 - **`cases/<id>/findings/<stage>.md` is the data plane.** Every stage
   writes its findings file first, *then* sends a completion message; the
@@ -107,6 +117,29 @@ each other — they are connected only by files on disk.
   (which also bars `configuration_view` everywhere), and
   `hooks/mcp-boundary.py` denies kubeconfig/Secret reads and mutating
   tools at call time. `APPROVE_<id>.md` stays lab-verify's.
+- **The lead's mechanical steps are a script, its judgment is not.**
+  `pipeline.py` does case creation (`init` writes, seals and caselints
+  `case.yaml`), deterministic stage briefs (`brief` renders SKILL.md's
+  Stage contract verbatim with paths resolved, the stage's playbook
+  paths, and the `mode:` report template for synthesize, into
+  `audit/briefs/`), `status`, the fan-in `freeze` (lint → chain verify →
+  `audit/anchor-map.tsv` → seal → lock) and the `handoff` close. Which
+  stages to compose, which gap to follow and whether a gate passes stay
+  with the lead. Details: `skills/janus/references/pipeline-cli.md`.
+- **Follow-ups run in a budgeted convergence loop**, not a fixed cap
+  (the old 1-round / 2-stage limit is gone). Each follow-up is a hop
+  from the stage whose gap it closes (`brief --after P` /
+  `--supplement-of P`); the loop stops when every primary objective has
+  VERIFIED evidence, when `max_stage_runs` investigation runs are spent
+  (default 8; relaunches, synthesize and localize are free), when the
+  parent sits at `max_depth` (default 3), or when no routable gap is
+  left. Both limits live in `case.yaml`, are validated by `caselint.py`
+  and enforced by `pipeline.py brief`, which refuses an over-budget hop;
+  raising one is the human's call.
+- **synthesize reasons in English, localize translates.** The report is
+  always drafted in English; when `report_language` ≠ `en`, localize
+  turns `results/synthesis-en.md` into `results/synthesis.md`. The split
+  is deliberate — keep it.
 - **source-trace is opportunistic** — casket-mcp
   ([ocp-source-collector](https://github.com/nogunix/ocp-source-collector))
   is environment-specific, so not every install has it. Its absence is
@@ -124,7 +157,17 @@ each other — they are connected only by files on disk.
   `create_run`/`apply_run` once a user enables its enterprise tools.
 - **self-improver and upstream-adviser sit outside the pipeline**, feeding
   human-gated proposals into `review-queue/`. Both are advisory —
-  upstream-adviser never opens an issue or PR itself.
+  upstream-adviser never opens an issue, PR or mailing-list patch itself.
+- **Two hosts, one source.** The plugin runs under Claude Code and
+  Antigravity (`agy`). The Claude Code files are the source of truth:
+  `.claude-plugin/plugin.json` → `plugins/janus/plugin.json` and
+  `hooks/hooks.json` → `plugins/janus/hooks.json` are *generated* by
+  `scripts/sync-agy-agents.py --tracked` (never hand-edit them;
+  `validate_dual_host_sync()` fails on drift), and its default mode also
+  writes gitignored `.agents/` overrides (tools mapped, `model:` rewritten)
+  plus `.agents/rules/janus-orchestrator.md` from `rules/AGENTS.md`, the
+  Antigravity Planner/Executor split. Antigravity host notes live in
+  `skills/janus/references/antigravity-host.md`.
 
 Model assignment: light stages (including localize) are `sonnet`;
 crash-analyze, lab-verify, synthesize, self-improver and upstream-adviser
@@ -166,9 +209,10 @@ accidentally removing load-bearing discipline:
   synthesize runs reportlint/linkcheck/quotecheck on the report it
   wrote, localize adds prosecheck. The lead's step-7 run checks the
   sealed state and catches a stage that skipped its own.
-- **Seven mechanical pre-checks** back those gates: `chain.py` (append-only
+- **Eight mechanical pre-checks** back those gates: `chain.py` (append-only
   hash ledger making edits visible, plus `lock` freezing the fact base at
-  fan-in), `reportlint.py` (the report against its own template and
+  fan-in), `approvalcheck.py` (lab work with no approval on record),
+  `reportlint.py` (the report against its own template and
   against the findings — sections, cells, and every figure that can be
   recomputed: the confidence/basis tallies, the per-stage `model:` keys,
   the Stages Used counts, and the rank rule over each hypothesis's cited
@@ -181,12 +225,21 @@ accidentally removing load-bearing discipline:
   half-width katakana — that never touch quotes, code, tables or
   headings; textlint, if installed, adds the rest of the preset and is
   silent when absent).
-  `caselint.py` sits outside the seven: it runs at intake on `case.yaml`,
+  `caselint.py` sits outside the eight: it runs at intake on `case.yaml`,
   where a wrong value is *accepted* downstream rather than rejected
-  (`report_language: jp` composes localize and skips prosecheck).
-- **Hooks in `plugins/janus/hooks/`** enforce this at tool level:
-  `secret-safety.py` and `evidence-lock.py` are PreToolUse denies;
-  `evidence-chain.py` is a PostToolUse auto-seal.
+  (`report_language: jp` composes localize and skips prosecheck), and
+  where the loop budget and `cluster_context` are checked.
+- **Hooks in `plugins/janus/hooks/`** enforce this at tool level, on
+  both hosts: `secret-safety.py`, `evidence-shell.py`, `evidence-lock.py`,
+  `evidence-drift.py` and `findings-truncation.py` are PreToolUse denies
+  on Bash / file writes; `mcp-boundary.py` is the PreToolUse deny on MCP
+  calls (`mcp__*` on Claude Code, `call_mcp_tool` on Antigravity, where
+  static `tools:` grants do not apply). It blocks executing and mutating
+  tools (ansible/terraform runs, Atlassian writes, GitHub writes, AWS
+  `call_aws`/`run_script`, Kubernetes mutations and pod launches) and
+  argument-level credential reads (`configuration_view`, `Secret` /
+  OAuth-token resources) that a grant list cannot see.
+  `evidence-chain.py` is the PostToolUse auto-seal.
 
 Checks are deliberately fail-open where they cannot prove a negative — an
 SSO-gated URL is classified `gated` rather than passed or failed, and a
@@ -238,9 +291,10 @@ stay usable. Preserve that property when touching them.
   agents — so cite another skill's file as `gslides/references/…`.
   The roster and Model strategy tables must stay in the janus SKILL.md —
   `validate.py` parses them there.
-- **Versioning**: bump `plugins/janus/.claude-plugin/plugin.json` and
-  `plugins/janus/plugin.json` together, and add a
-  `CHANGELOG.md` entry in the same commit — these have drifted before.
+- **Versioning**: bump `plugins/janus/.claude-plugin/plugin.json`, run
+  `python3 scripts/sync-agy-agents.py --tracked` so
+  `plugins/janus/plugin.json` follows, and add a `CHANGELOG.md` entry in
+  the same commit — these have drifted before.
   `validate.py` fails when the current version has no CHANGELOG section.
   Do not tag by hand: `.github/workflows/release.yml` tags `v<version>`
   and publishes that CHANGELOG section as the GitHub release once the
@@ -303,10 +357,13 @@ See `mdq --help` or the [tutorial](https://github.com/yshavit/mdq/wiki/Tutorial)
 ## Safety invariants
 
 Read-only by default. Dead-artifact analysis (vmcore, coredump) is
-autonomous-safe; anything touching a live target (lab provisioning,
-dynamic tracing, GDB attach) requires explicit human approval via
-`review-queue/APPROVE_<id>.md` and runs on a disposable lab, never
-production. In `skills/ocp-triage-heuristics/SKILL.md`, every item is
+autonomous-safe; anything that changes or executes on a live target (lab
+provisioning, dynamic tracing, GDB attach) requires explicit human
+approval via `review-queue/APPROVE_<id>.md` and runs on a disposable lab,
+never production. The one live target reached without that file is
+cluster-diag's read-only query of the cluster context the human names at
+the step-2 pipeline approval — gated by that approval, the read-grant
+allowlist and `mcp-boundary.py`, never mutating. In `skills/ocp-triage-heuristics/SKILL.md`, every item is
 tagged 🔍 DIAGNOSTIC or ⚠️ REMEDIATION — remediation items are
 report-only, since JANUS never mutates cluster state autonomously. The
 final root-cause call belongs to the human.
