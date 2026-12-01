@@ -618,6 +618,23 @@ def validate_changelog_entry() -> None:
         error(f"CHANGELOG.md has no (or an empty) section for plugin version {version}")
 
 
+def validate_dual_host_sync() -> None:
+    """Tracked Antigravity files (plugin.json, hooks.json) must exactly match
+    the generated output from .claude-plugin/plugin.json and hooks/hooks.json."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "sync_agy", REPO_ROOT / "scripts" / "sync-agy-agents.py"
+    )
+    if spec is None or spec.loader is None:
+        error("Could not load scripts/sync-agy-agents.py")
+        return
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for problem in mod.check_tracked_sync():
+        error(problem)
+
+
 def main() -> int:
     print(f"Validating marketplace: .claude-plugin/marketplace.json")
     marketplace = load_json(
@@ -673,6 +690,7 @@ def main() -> int:
         validate_prose_counts(plugin_dir)
 
     validate_changelog_entry()
+    validate_dual_host_sync()
 
     claude_md = REPO_ROOT / ".claude" / "CLAUDE.md"
     if claude_md.exists():

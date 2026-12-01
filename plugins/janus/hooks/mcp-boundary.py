@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""PreToolUse hook: deterministic MCP tool-grant and secret boundary across hosts.
+
+Claude Code enforces per-agent MCP allowlists via `tools:` frontmatter
+(`mcp__<server>__<tool>`), validated offline by `scripts/validate.py`.
+Antigravity (`agy`) invokes lazy-loaded MCP tools dynamically via
+`call_mcp_tool(ServerName, ToolName, Arguments)` with `inheritMcp: true`,
+bypassing static `tools:` enumeration. Furthermore, static allowlists
+cannot inspect *arguments* (such as `resources_get` reading `kind: Secret`).
+
+This hook enforces JANUS's two MCP safety invariants identically on both
+Claude Code (`mcp__*`) and Antigravity (`call_mcp_tool` / `mcp_*`):
+
+1. **No infrastructure mutation, playbook execution, or external ticket/PR
+   creation via MCP**:
+   - `ansible`: `ansible_navigator`, `ade_setup_environment`
+   - `terraform`: enterprise mutating/applying tools (`create_run`,
+     `apply_run`, `action_run`, `cancel_run`, `force_cancel_run`,
+     `discard_run`, `create_workspace`, `update_workspace`,
+     `delete_workspace`)
+   - `atlassian`: `executeWrite`, `executeDestructive`
+   - `aws-mcp` / `plugin:aws-core:aws-mcp`: `aws___call_aws`, `aws___run_script`
+   - `aws-support`: case-mutating tools (`create_case`, `resolve_case`,
+     `add_communication_to_case`, `add_attachments_to_set`)
+   - `github`: write tools (`create_issue`, `update_issue`,
+     `add_issue_comment`, `create_pull_request`, `update_pull_request`,
+     `merge_pull_request`, `create_pull_request_review`,
+     `create_or_update_file`, `push_files`, `delete_file`, `create_branch`,
+     `fork_repository`, `create_repository`)
+
+2. **No cluster credentials or Secret payloads in context via MCP**:
+   - `openshift-mcp` / Kubernetes MCP:
+     - `configuration_view` (dumps kubeconfig YAML with tokens/keys)
+     - `resources_get` / `resources_list` when `kind` targets credential
+       objects (`Secret`, `OAuthAccessToken`, `OAuthAuthorizeToken`,
+       `OAuthClient`, `OAuthClientAuthorization`, `TokenRequest`,
+       `ServiceAccountToken`).
+"""
+from __future__ import annotations
+
+import json
+import sys
+from typing import Any
+
+# Exact tool names denied regardless of server alias spelling where the
+# tool name itself is unambiguous, plus server-scoped rules below.
+FORBIDDEN_TOOLS_BY_NAME: dict[str, str] = {
+    "ansible_navigator": (
+        "Blocked: `ansible_navigator` executes playbooks against targets. "
+        "Provisioning/execution is permitted only in approved `lab-verify` "
+        "runs via explicit shell commands recorded in `audit/`."
+    ),
+    "ade_setup_environment": (
+        "Blocked: `ade_setup_environment` invokes the host package manager."
+    ),
+    "executeWrite": (
+        "Blocked: Rovo MCP `executeWrite` mutates Jira/Confluence state; "
+        "JANUS stages are strictly read-only."
+    ),
+    "executeDestructive": (
+        "Blocked: Rovo MCP `executeDestructive` is forbidden; JANUS stages "
+        "are strictly read-only."
+    ),
+    "aws___call_aws": (
+        "Blocked: `aws___call_aws` invokes live AWS APIs; static stages may "
+        "only read documentation."
+    ),
+    "aws___run_script": (
+        "Blocked: `aws___run_script` executes arbitrary boto3 scripts."
+    ),
+    "configuration_view": (
+        "Blocked: `configuration_view` dumps raw kubeconfig YAML (including "
+        "bearer tokens and client keys) into the context window."
+    ),
+}
+
+TERRAFORM_MUTATING_TOOLS = {
+    "create_run",
+    "apply_run",
+    "action_run",
+    "cancel_run",
+    "force_cancel_run",
+    "discard_run",
+    "create_workspace",
+    "update_workspace",
+    "delete_workspace",
+}
+
+AWS_SUPPORT_MUTATING_TOOLS = {
+    "create_case",
+    "resolve_case",
+    "add_communication_to_case",
+    "add_attachments_to_set",
+}
+
+GITHUB_MUTATING_TOOLS = {
+    "create_issue",
+    "update_issue",
+    "add_issue_comment",
+    "create_pull_request",
+    "update_pull_request",
+    "merge_pull_request",
+    "create_pull_request_review",
+    "create_or_update_file",
+    "push_files",
+    "delete_file",
+    "create_branch",
+    "fork_repository",
+    "create_repository",
+}
+
+SENSITIVE_KUBE_KINDS = {
+    "secret",
+    "secrets",
+    "oauthaccesstoken",
+    "oauthaccesstokens",
+    "oauthauthorizetoken",
+    "oauthauthorizetokens",
+    "oauthclient",
+    "oauthclients",
+    "oauthclientauthorization",
+    "oauthclientauthorizations",
+    "tokenrequest",
+    "tokenrequests",
+    "serviceaccounttoken",
+    "serviceaccounttokens",
+}
+
+
+def parse_event(data: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
+    """Return (is_antigravity, tool_name, tool_args) from a PreToolUse event."""
+    if "toolCall" in data:
+        tc = data.get("toolCall") or {}
+        return True, tc.get("name", ""), tc.get("args") or {}
+    return False, data.get("tool_name", ""), data.get("tool_input") or {}
+
+
+def resolve_mcp_call(
+    tool_name: str, tool_args: dict[str, Any]
+) -> tuple[str, str, dict[str, Any]] | None:
+    """Normalize an MCP invocation into (server, tool, mcp_args), or None."""
+    if tool_name == "call_mcp_tool":
+        server = str(tool_args.get("ServerName") or "")
+        tool = str(tool_args.get("ToolName") or "")
+        raw_args = tool_args.get("Arguments")
+        if isinstance(raw_args, str):
+            try:
+                mcp_args = json.loads(raw_args) if raw_args.strip() else {}
+            except json.JSONDecodeError:
+                mcp_args = {}
+        elif isinstance(raw_args, dict):
+            mcp_args = raw_args
+        else:
+            mcp_args = {}
+        return server, tool, mcp_args
+
+    if tool_name.startswith("mcp__"):
+        rest = tool_name[len("mcp__") :]
+        if "__" in rest:
+            server, tool = rest.split("__", 1)
+            return server, tool, tool_args
+
+    if tool_name.startswith("mcp_"):
+        rest = tool_name[len("mcp_") :]
+        if "_" in rest:
+            server, tool = rest.split("_", 1)
+            return server, tool, tool_args
+
+    return None
+
+
+def denied_reason(tool_name: str, tool_args: dict[str, Any]) -> str | None:
+    """Return a human-readable deny reason if the MCP call violates boundaries."""
+    resolved = resolve_mcp_call(tool_name, tool_args)
+    if resolved is None:
+        return None
+    server, tool, mcp_args = resolved
+    server_norm = server.lower().replace(":", "_")
+
+    if tool in FORBIDDEN_TOOLS_BY_NAME:
+        return FORBIDDEN_TOOLS_BY_NAME[tool]
+
+    if "terraform" in server_norm and tool in TERRAFORM_MUTATING_TOOLS:
+        return (
+            f"Blocked: Terraform MCP `{tool}` mutates remote state/runs. "
+            "Only read-only registry lookups are permitted in static stages."
+        )
+
+    if "support" in server_norm and tool in AWS_SUPPORT_MUTATING_TOOLS:
+        return (
+            f"Blocked: AWS Support MCP `{tool}` mutates support cases. "
+            "JANUS only permits read-only `describe_*` operations."
+        )
+
+    if "github" in server_norm and tool in GITHUB_MUTATING_TOOLS:
+        return (
+            f"Blocked: GitHub MCP `{tool}` writes to upstream repositories. "
+            "JANUS never opens or modifies issues, PRs, or branches autonomously."
+        )
+
+    if tool in ("resources_get", "resources_list"):
+        kind = str(mcp_args.get("kind") or "").strip().lower()
+        if kind in SENSITIVE_KUBE_KINDS:
+            return (
+                f"Blocked: `{tool}` on kind `{mcp_args.get('kind')}` exposes "
+                "credential material in the context window (findings/reports "
+                "are committed to git). Inspect non-secret resources or leave "
+                "secret values to the human."
+            )
+
+    return None
+
+
+def deny_payload(reason: str, is_antigravity: bool = False) -> dict[str, Any]:
+    if is_antigravity:
+        return {"decision": "deny", "reason": reason}
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
+def main() -> None:
+    try:
+        data = json.load(sys.stdin)
+    except json.JSONDecodeError:
+        sys.exit(0)
+    if not isinstance(data, dict):
+        sys.exit(0)
+    is_agy, tool_name, tool_args = parse_event(data)
+    if not isinstance(tool_args, dict):
+        sys.exit(0)
+    reason = denied_reason(tool_name, tool_args)
+    if reason:
+        json.dump(deny_payload(reason, is_antigravity=is_agy), sys.stdout)
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()
