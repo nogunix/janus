@@ -1894,11 +1894,128 @@ def test_close():
         check(dup, "close refuses a case.yaml with two top-level status lines")
 
 
+def test_mcp_boundary_hook():
+    mb = load("mcp-boundary", HOOKS)
+
+    check(
+        mb.denied_reason("mcp__ansible__ansible_navigator", {}) is not None
+        and mb.denied_reason("mcp__ansible__ade_setup_environment", {}) is not None
+        and mb.denied_reason("mcp__ansible__ansible_lint", {}) is None,
+        "mcp-boundary: Claude Code ansible executing tools denied, authoring allowed",
+    )
+    check(
+        mb.denied_reason(
+            "call_mcp_tool",
+            {"ServerName": "ansible", "ToolName": "ansible_navigator", "Arguments": {}},
+        )
+        is not None
+        and mb.denied_reason(
+            "call_mcp_tool",
+            {"ServerName": "ansible", "ToolName": "ansible_lint", "Arguments": {}},
+        )
+        is None,
+        "mcp-boundary: Antigravity call_mcp_tool ansible executing tools denied, authoring allowed",
+    )
+    check(
+        mb.denied_reason("mcp__terraform__apply_run", {}) is not None
+        and mb.denied_reason(
+            "call_mcp_tool",
+            {"ServerName": "terraform", "ToolName": "create_run", "Arguments": {}},
+        )
+        is not None
+        and mb.denied_reason(
+            "call_mcp_tool",
+            {"ServerName": "terraform", "ToolName": "get_latest_provider_version", "Arguments": {}},
+        )
+        is None,
+        "mcp-boundary: Terraform enterprise mutating tools denied, registry tools allowed",
+    )
+    check(
+        mb.denied_reason("mcp__atlassian__executeWrite", {}) is not None
+        and mb.denied_reason("mcp__atlassian__executeDestructive", {}) is not None
+        and mb.denied_reason("mcp__plugin_aws-core_aws-mcp__aws___call_aws", {}) is not None
+        and mb.denied_reason(
+            "call_mcp_tool",
+            {"ServerName": "aws-mcp", "ToolName": "aws___run_script", "Arguments": {}},
+        )
+        is not None,
+        "mcp-boundary: Atlassian write and AWS live API/script tools denied on both hosts",
+    )
+    check(
+        mb.denied_reason("mcp__github__create_issue", {}) is not None
+        and mb.denied_reason(
+            "call_mcp_tool",
+            {"ServerName": "github", "ToolName": "create_pull_request", "Arguments": {}},
+        )
+        is not None
+        and mb.denied_reason(
+            "call_mcp_tool",
+            {"ServerName": "github", "ToolName": "pull_request_read", "Arguments": {}},
+        )
+        is None,
+        "mcp-boundary: GitHub write tools denied, read-only tools allowed",
+    )
+    check(
+        mb.denied_reason("mcp__openshift-mcp__configuration_view", {}) is not None
+        and mb.denied_reason(
+            "call_mcp_tool",
+            {"ServerName": "openshift-mcp", "ToolName": "configuration_view", "Arguments": {}},
+        )
+        is not None,
+        "mcp-boundary: openshift-mcp configuration_view kubeconfig dump denied",
+    )
+    check(
+        mb.denied_reason(
+            "mcp__openshift-mcp__resources_get",
+            {"apiVersion": "v1", "kind": "Secret", "name": "pull-secret"},
+        )
+        is not None
+        and mb.denied_reason(
+            "call_mcp_tool",
+            {
+                "ServerName": "openshift-mcp",
+                "ToolName": "resources_list",
+                "Arguments": '{"apiVersion":"v1","kind":"secrets"}',
+            },
+        )
+        is not None
+        and mb.denied_reason(
+            "call_mcp_tool",
+            {
+                "ServerName": "openshift-mcp",
+                "ToolName": "resources_get",
+                "Arguments": {"apiVersion": "oauth.openshift.io/v1", "kind": "OAuthAccessToken", "name": "tok"},
+            },
+        )
+        is not None
+        and mb.denied_reason(
+            "call_mcp_tool",
+            {
+                "ServerName": "openshift-mcp",
+                "ToolName": "resources_get",
+                "Arguments": {"apiVersion": "v1", "kind": "Pod", "name": "apiserver"},
+            },
+        )
+        is None,
+        "mcp-boundary: Kubernetes Secret/OAuth token reads denied, Pod reads allowed",
+    )
+
+    sync_mod = load("sync-agy-agents", Path(__file__).resolve().parent)
+    check(not sync_mod.check_tracked_sync(), "dual-host sync: tracked plugin.json and hooks.json match")
+    try:
+        sync_mod.build_agy_hooks({"hooks": {"PreToolUse": [{"matcher": "UnknownTool", "hooks": []}]}})
+        unmapped_rejected = False
+    except ValueError:
+        unmapped_rejected = True
+    check(unmapped_rejected, "dual-host sync: unmapped Claude Code hook matcher raises ValueError")
+
+
 def main():
     test_chain()
     test_lock()
     test_close()
     test_evidence_shell_hook()
+    test_mcp_boundary_hook()
     test_approvalcheck()
     test_hook_error_log()
     test_findings_truncation_hook()
