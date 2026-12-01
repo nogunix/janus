@@ -2010,6 +2010,201 @@ def test_mcp_boundary_hook():
     check(unmapped_rejected, "dual-host sync: unmapped Claude Code hook matcher raises ValueError")
 
 
+PIPE_FINDINGS = (
+    "---\nstage: {stage}\ncase: {cid}\ndate: 2026-01-01\nstatus: complete\n"
+    "model: sonnet\ntool_calls: 1\nduration_s: 1\n---\n\n# {stage}\n\n## Findings\n\n"
+    "### F1: probe timeout\n- **Confidence**: HIGH\n- **Basis**: VERIFIED\n"
+    "- **Type**: known-issue\n- **Detail**: d\n- **Ref**: KB 123\n\n## Gaps\n- none\n"
+)
+
+
+def test_pipeline():
+    pl = load("pipeline")
+    cl = load("caselint")
+    chain = load("chain")
+    import contextlib, io
+
+    def run(*argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = pl.main(["pipeline.py"] + [str(a) for a in argv])
+        return rc, out.getvalue()
+
+    check(cl.budget({}) == {"max_stage_runs": 8, "max_depth": 3},
+          "caselint: the stage budget defaults to 8 runs, depth 3")
+    base = {"id": "x", "received_at": "t", "mode": "theme", "status": "intake",
+            "theme": "q", "tracks": ["documentation"], "objectives": ["o"]}
+    for bad in ("0", "eight", "-1", "2.5"):
+        problems, warnings = [], []
+        cl.check_budget(dict(base, max_stage_runs=bad), problems, warnings)
+        check(problems and "max_stage_runs" in problems[0],
+              f"caselint: max_stage_runs `{bad}` is a FAIL")
+    problems, warnings = [], []
+    cl.check_budget(dict(base, max_stage_runs="3", max_depth="5"), problems, warnings)
+    check(not problems and warnings and "max_depth 5" in warnings[0],
+          "caselint: a max_depth the run budget can never reach only warns")
+
+    check(set(s for v in pl.TRACK_STAGES.values() for s in v) <= set(pl.roster()),
+          "pipeline: every track maps to a stage in the SKILL.md roster")
+    check(pl.stage_contract().startswith(
+        "Stage contract:\n1. Write cases/<id>/findings/<stage>.md FIRST"),
+        "pipeline: the Stage contract is read out of SKILL.md")
+
+    with tempfile.TemporaryDirectory() as td:
+        cases = Path(td) / "cases"
+        case = cases / "P1"
+        rc, out = run("init", "P1", "--cases-dir", cases, "--mode", "theme",
+                      "--theme", "Does ROSA 4.20 ship the fix?",
+                      "--tracks", "documentation,source", "--scope", "OCP=4.20",
+                      "--objective", "confirm: the fix shipped",
+                      "--max-stage-runs", "3", "--max-depth", "2")
+        parsed = cl.parse_yaml((case / "case.yaml").read_text())
+        check(rc == 0 and "OK:" in out and "{ doc-search, source-trace } | synthesize" in out,
+              "pipeline init: writes a case.yaml caselint accepts and prints the composition")
+        check(parsed.get("objectives") == ["confirm: the fix shipped"]
+              and cl.budget(parsed) == {"max_stage_runs": 3, "max_depth": 2},
+              "pipeline init: a colon in an objective and the budget round-trip")
+        check(not chain.verify(case)[0] and "case.yaml" in (case / "chain.jsonl").read_text(),
+              "pipeline init: case.yaml is sealed at intake")
+        rc, out = run("init", "P1", "--cases-dir", cases, "--mode", "theme", "--theme", "x")
+        check(rc == 1 and "already exists" in out, "pipeline init: refuses to overwrite a case.yaml")
+
+        rc, out = run("brief", case, "doc-search")
+        brief = (case / "audit" / "briefs" / "doc-search.md").read_text()
+        check(rc == 0 and brief == out, "pipeline brief: stdout is the brief written to audit/briefs/")
+        check(f"python3 {pl.SKILL_DIR}/scripts/findings.py lint cases/P1/findings/doc-search.md" in brief
+              and not any(p in brief.split("## Stage contract")[1]
+                          for p in ("<skill-dir>", "<id>", "<stage>")),
+              "pipeline brief: the contract's placeholders are resolved (absolute skill dir)")
+        check("2. VERIFIED requires tool output you observed in this session." in brief,
+              "pipeline brief: the Stage contract is copied verbatim")
+        check(str(pl.REFERENCES / "doc-search-aws.md") in brief and "doc-search-azure" not in brief,
+              "pipeline brief: a ROSA case gets the AWS platform reference only")
+        rc, out = run("brief", case, "synthesize")
+        check(rc == 1 and "freeze" in out, "pipeline brief: synthesize is refused before freeze")
+
+        rc, out = run("status", case, "--json")
+        st = json.loads(out)
+        check(rc == 3 and st["outstanding"] == ["findings/doc-search.md"]
+              and st["not_launched"] == ["source-trace"]
+              and st["budget"]["runs"] == 1 and st["budget"]["remaining"] == 2,
+              "pipeline status: an outstanding stage, an unlaunched one, and the budget")
+        rc, out = run("freeze", case)
+        check(rc == 1 and "findings/doc-search.md" in out,
+              "pipeline freeze: refuses while an active stage has no findings file")
+
+        (case / "findings" / "doc-search.md").write_text(PIPE_FINDINGS.format(stage="doc-search", cid="P1"))
+        run("brief", case, "source-trace")
+        rc, _ = run("brief", case, "jira-trace", "--after", "source-trace")
+        jira = [r for r in pl.runs(case) if r["stage"] == "jira-trace"]
+        check(rc == 0 and jira and jira[0]["depth"] == 2 and jira[0]["after"] == "source-trace",
+              "pipeline brief: a follow-up hop is one deeper than its parent, parent recorded")
+        rc, out = run("brief", case, "doc-search", "--supplement-of", "doc-search", "--source", "slack")
+        check(rc == 1 and "budget spent: 3/3" in out,
+              "pipeline brief: a run past max_stage_runs is refused")
+        rc, _ = run("brief", case, "doc-search")
+        check(rc == 0 and len(pl.investigation_runs(case)) == 3,
+              "pipeline brief: relaunching a briefed stage is not charged")
+
+        for stage in ("source-trace", "jira-trace"):
+            (case / "findings" / f"{stage}.md").write_text(PIPE_FINDINGS.format(stage=stage, cid="P1"))
+        rc, out = run("status", case)
+        check(rc == 0 and "3/3 investigation runs used" in out and "== digest ==" in out
+              and "doc-search F1" in out,
+              "pipeline status: complete, budget spent, VERIFIED findings listed, digest run")
+
+        rc, out = run("freeze", case)
+        amap = case / "audit" / "anchor-map.tsv"
+        rc_a, anchors_out = pl._run("anchors.py", case / "findings")
+        check(rc == 0 and amap.is_file() and amap.read_text() == anchors_out
+              and "findings/doc-search.md\t#f1-probe-timeout" in anchors_out,
+              "pipeline freeze: audit/anchor-map.tsv is byte-for-byte anchors.py output")
+        check(not (case / "findings" / "doc-search.md").stat().st_mode & 0o222
+              and not amap.stat().st_mode & 0o222 and not chain.verify(case)[0],
+              "pipeline freeze: findings and the anchor map are sealed and locked")
+        rc, out = run("freeze", case)
+        check(rc == 0 and "unchanged: audit/anchor-map.tsv" in out, "pipeline freeze: re-running is idempotent")
+
+        rc, out = run("brief", case, "synthesize")
+        check(rc == 0 and str(case.resolve() / "audit" / "anchor-map.tsv") in out
+              and "reportlint.py" in out and "Stage contract:" not in out,
+              "pipeline brief: synthesize gets the anchor-map path and its own checks")
+        check(not chain.verify(case)[0], "pipeline brief: a post-freeze brief does not fight the chain")
+
+        rc, out = run("handoff", case, "--status", "done")
+        check(rc == 1 and "DONE_P1.md" in out, "pipeline handoff: refuses with no review-queue file")
+        queue = Path(td) / "review-queue"
+        queue.mkdir()
+        (queue / "DONE_P1.md").write_text("# DONE\n")
+        rc, out = run("handoff", case, "--status", "done", "--skip", "urlcheck")
+        check(rc == 1 and "gates.py has a FAIL" in out, "pipeline handoff: done needs gates.py to pass")
+        (queue / "NEEDS_HUMAN_P1.md").write_text("# NEEDS_HUMAN\n")
+        rc, out = run("handoff", case, "--status", "needs_human")
+        check(rc == 0 and "status: needs_human" in (case / "case.yaml").read_text()
+              and not (case / "case.yaml").stat().st_mode & 0o222,
+              "pipeline handoff: needs_human closes case.yaml via chain.py close")
+
+        # Depth, supplements and the dynamic-stage gate on a roomier budget.
+        case2 = cases / "P2"
+        run("init", "P2", "--cases-dir", cases, "--mode", "theme", "--theme", "Does ARO ship it?",
+            "--tracks", "documentation,source,sno", "--objective", "o", "--max-depth", "2")
+        run("brief", case2, "source-trace")
+        run("brief", case2, "jira-trace", "--after", "source-trace")
+        rc, out = run("brief", case2, "doc-search", "--after", "jira-trace")
+        check(rc == 1 and "exceeds max_depth 2" in out, "pipeline brief: a hop past max_depth is refused")
+        rc, out = run("brief", case2, "jira-trace", "--after", "source-trace")
+        check(rc == 1 and "--supplement-of" in out,
+              "pipeline brief: a second run of a stage must be briefed as a supplement")
+        (case2 / "findings" / "source-trace.md").write_text(PIPE_FINDINGS.format(stage="source-trace", cid="P2"))
+        rc, out = run("brief", case2, "source-trace", "--supplement-of", "source-trace", "--source", "rpm")
+        check(rc == 0 and "findings/source-trace-rpm-supplement.md" in out and "from F20" in out,
+              "pipeline brief: a supplement gets its file name and the next finding block")
+        st = json.loads(run("status", case2, "--json")[1])
+        check(st["budget"]["follow_up_from"] == ["source-trace"],
+              "pipeline status: follow-ups are offered only from stages shallower than max_depth")
+        rc, out = run("brief", case2, "lab-verify")
+        check(rc == 1 and "APPROVE_P2.md" in out, "pipeline brief: lab-verify needs an approval on record")
+        rc, out = run("brief", case2, "doc-search")
+        check(rc == 0 and "doc-search-azure.md" in out, "pipeline brief: an ARO case gets the Azure reference")
+        rc, out = run("freeze", case2, "--failed", "jira-trace")
+        check(rc == 1 and "--reason" in out, "pipeline freeze: --failed needs a reason")
+
+        # The Antigravity run_workflow template, end to end on a fake host
+        # whose "subagents" write their files.
+        wf = load("agy_pipeline_workflow")
+        models = wf.agy_models()
+        check(models.get("crash-analyze") == "pro" and models.get("doc-search") == "inherit",
+              "agy workflow: models come from the rules/AGENTS.md table")
+        run("init", "P3", "--cases-dir", cases, "--mode", "theme", "--theme", "q",
+            "--tracks", "documentation,source", "--objective", "o")
+        case3 = cases / "P3"
+        calls = []
+
+        class FakeHost(wf.LocalHost):
+            def run(self, argv):
+                proc = __import__("subprocess").run([str(a) for a in argv],
+                                                    capture_output=True, text=True)
+                return proc.returncode, proc.stdout + proc.stderr
+
+            def invoke(self, stage, prompt, model):
+                calls.append((stage, model))
+                if stage == "synthesize":
+                    (case3 / "results" / "synthesis.md").write_text("# Report\n")
+                else:
+                    (case3 / "findings" / f"{stage}.md").write_text(
+                        PIPE_FINDINGS.format(stage=stage, cid="P3"))
+
+        res = wf.run_workflow(case3, ["doc-search", "source-trace"], FakeHost(), models=models)
+        check(res["handback"] and "Gaps" in res["handback"] and res["step"] == "status",
+              "agy workflow: listed Gaps hand back to the Planner before freeze")
+        res = wf.run_workflow(case3, ["doc-search", "source-trace"], FakeHost(), resume=True,
+                              accept_gaps=True, models=models)
+        check(res["step"] == "gates" and res["handback"] is None
+              and [c[0] for c in calls] == ["doc-search", "source-trace", "synthesize"]
+              and (case3 / "audit" / "anchor-map.tsv").is_file() and "gates:" in res["gates"],
+              "agy workflow: fan-out -> status -> freeze -> synthesize -> gates")
+
+
 def main():
     test_chain()
     test_lock()
@@ -2034,6 +2229,7 @@ def main():
     test_findings()
     test_gslides()
     test_jpfont()
+    test_pipeline()
     if failures:
         print(f"{len(failures)} self-test(s) failed")
         return 1

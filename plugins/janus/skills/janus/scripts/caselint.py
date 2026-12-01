@@ -18,12 +18,15 @@ is *accepted* downstream rather than rejected.
   FAIL  a missing required key (`id`, `received_at`, `mode`, `status`);
         a `mode` / `status` / `tracks` / `report_language` value outside
         its vocabulary; `mode: artifact` with no artifact to analyse;
-        `mode: theme` with no theme; a malformed `version_scope`.
+        `mode: theme` with no theme; a malformed `version_scope`; a
+        `max_stage_runs` / `max_depth` that is not a positive integer
+        (pipeline.py would silently enforce the default instead).
   warn  no `tracks` (the lead composes the pipeline by hand); no
         `objectives` (the Objectives Assessment gets derived rather than
         declared); a version named in the theme with no `version_scope`
         declared; `id` not matching the directory name; a
-        `related_cases` id with no case directory next to this one.
+        `related_cases` id with no case directory next to this one; a
+        `max_depth` the `max_stage_runs` budget can never reach.
 
 There is no fail-open path: every answer here is computable from the
 file in hand. An unknown key is ignored, not failed — case.yaml carries
@@ -43,6 +46,10 @@ STATUSES = ("intake", "scheduled", "in_progress", "needs_human", "done", "failed
 TRACKS = ("documentation", "source", "debug", "iac", "github", "jira", "sno", "vm")
 LANGUAGES = ("en", "ja")
 REQUIRED = ("id", "received_at", "mode", "status")
+# The budgeted convergence loop (SKILL.md step 5): how many investigation
+# stage runs a case may spend, and how many follow-up hops deep a chain of
+# them may go (crash-analyze -> source-trace -> jira-trace is depth 3).
+BUDGET_DEFAULTS = {"max_stage_runs": 8, "max_depth": 3}
 
 KEY_RE = re.compile(r"^([A-Za-z_][\w-]*)\s*:\s*(.*)$")
 BLOCK_RE = re.compile(r"^[>|][+-]?\d*$")
@@ -235,6 +242,45 @@ def check_objectives(case, warnings):
         )
 
 
+def _positive_int(value):
+    """value as an int >= 1, or None (a quoted "8" is accepted, 0 / -1 /
+    8.5 / eight are not)."""
+    text = str(value).strip()
+    if not text.isdigit():
+        return None
+    n = int(text)
+    return n if n >= 1 else None
+
+
+def budget(case):
+    """{max_stage_runs, max_depth} for a parsed case, defaults filled in.
+    An invalid value falls back to its default here; check_budget is what
+    reports it. pipeline.py reads the budget through this function so the
+    linter and the enforcer never disagree about a value."""
+    out = {}
+    for key, default in BUDGET_DEFAULTS.items():
+        n = _positive_int(case.get(key)) if key in case else None
+        out[key] = n if n is not None else default
+    return out
+
+
+def check_budget(case, problems, warnings):
+    for key, default in BUDGET_DEFAULTS.items():
+        if key in case and _positive_int(case[key]) is None:
+            problems.append(
+                f"{key} `{case[key]}` is not a positive integer — pipeline.py "
+                f"would enforce the default ({default}) instead of the "
+                "budget written here"
+            )
+    b = budget(case)
+    if b["max_depth"] > b["max_stage_runs"]:
+        warnings.append(
+            f"max_depth {b['max_depth']} exceeds max_stage_runs "
+            f"{b['max_stage_runs']} — every hop is a stage run, so the run "
+            "budget ends the loop before that depth is reachable"
+        )
+
+
 def check_related(case, case_dir, warnings):
     """related_cases names the case this one continues; a typo leaves the
     reader with a pointer to nothing, so check each id is a sibling dir."""
@@ -275,6 +321,7 @@ def run(target):
     check_scope_declared(case, warnings)
     check_objectives(case, warnings)
     check_related(case, case_dir, warnings)
+    check_budget(case, problems, warnings)
     return problems, warnings
 
 
