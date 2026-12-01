@@ -309,12 +309,28 @@ adding `.agents/plugins.json` (`{"entries": [{"path": "plugins"}]}`).
    `~/.claude/.credentials.json` into `~/.gemini/antigravity-cli/mcp_oauth_tokens.json`
    or rely on `okp-mcp` + `rh-api-mcp`.
 
+4. **Orchestrator (Argon) mode (recommended)** — Select **Orchestrator (Argon)**
+   in Antigravity to split the JANUS lead across Planner (Argon) and Executor:
+   - **Planner (Argon)** owns Intake & Composition (Steps 1–2), Dynamic Gate
+     review (Step 4), Fan-in gap/follow-up decisions (Step 5), and C1/C2
+     Judgment Gates (Step 7).
+   - **Executor** handles mechanical execution (`caselint.py`, `invoke_subagent`,
+     `findings.py digest`, `chain.py`, `anchors.py`, `gates.py`).
+   - **Hybrid subagent models**: `invoke_subagent` passes `Model: "pro"` for
+     heavy-reasoning stages (`crash-analyze`, `lab-verify`, `synthesize`,
+     `self-improver`, `upstream-adviser`) and `Model: "inherit"` for all other
+     stages (`doc-search`, `source-trace`, `github-trace`, `jira-trace`,
+     `iac-author`, `localize`). This policy is loaded automatically via
+     `plugins/janus/rules/AGENTS.md` and synced to `.agents/` by
+     `scripts/sync-agy-agents.py`.
+
 ## What's in the plugin
 
 ```
 .claude-plugin/marketplace.json      # marketplace listing → plugins/janus
 plugins/janus/
   .claude-plugin/plugin.json         # plugin manifest
+  rules/AGENTS.md                    # Antigravity Orchestrator (Argon) & hybrid model rules
   skills/janus/SKILL.md              # /janus — pipeline driver
   skills/janus/references/           # SKILL.md / doc-search detail, read on demand
   skills/janus/scripts/gates.py      # runs the eight step-7 checks, prints only non-passes
