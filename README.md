@@ -70,6 +70,18 @@ at fan-in (and `lore-trace` for an upstream kernel commit or LKML
 thread). For ARO cases, mslearn covers the Azure layer; for ROSA cases,
 the AWS MCP servers cover the AWS layer.
 
+**Live-cluster diagnostics** (needs openshift-mcp, `cluster` track):
+
+```
+/janus Why are virt-launcher pods on cluster prod-east stuck in
+ContainerCreating since this morning?
+```
+
+→ adds `cluster-diag`: events, pod and node logs, alerts and Prometheus
+queries against the one kubeconfig context you approve on the pipeline's
+`Live read` line. It never mutates the cluster and never reads Secrets or
+the kubeconfig.
+
 Japanese prompts work the same way — the skill triggers on phrases like
 「vmcoreを解析」「OOM調査」「アップグレード互換性を調査」「CVEの影響評価」.
 
@@ -81,7 +93,7 @@ hypothesis — Terraform + Ansible, ready for review.
 ```
 
 → adds `iac-author`: it looks every provider argument and version pin up
-in the Terraform registry rather than recalling it, checks the sharp-edged
+in the Terraform or OpenTofu registry rather than recalling it, checks the sharp-edged
 values before writing them (instance-type allowlist, GPU AZ availability,
 node disk ≥ 3× model size, image tags that actually exist), and writes
 `fmt`-ed, `validate`-d, `ansible-lint`-clean code into `cases/<id>/iac/`
@@ -123,27 +135,34 @@ flowchart TD
         ds["doc-search<br/>okp · rh-docs · rh-security · mslearn · aws"]
         st["source-trace<br/>casket (optional)"]
         ca["crash-analyze<br/>drgn · gdb"]
-        ia["iac-author<br/>terraform · ansible<br/>writes IaC, runs nothing"]
+        ia["iac-author<br/>terraform · opentofu · ansible<br/>writes IaC, runs nothing"]
     end
+
+    cd["cluster-diag — LIVE READ<br/>openshift-mcp, approved context only"]
 
     lv["lab-verify — DYNAMIC<br/>disposable lab, never production"]
 
     fanout --> ds & st & ca & ia
+    fanout -.->|"cluster track, context named<br/>at → Proceed?"| cd
     ia -->|"cases/&lt;id&gt;/iac/"| lv
     fanout -.->|"only after the human approves<br/>APPROVE_&lt;id&gt;.md"| lv
 
     ds & st & ca & ia --> fanin
     lv -.-> fanin
+    cd -.-> fanin
     fanin["3&nbsp;· Fan-in — read findings, spot gaps"]
 
     follow["github-trace · jira-trace · lore-trace<br/>(conditional, read-only)"]
     fanin -.->|"a stage surfaced a<br/>PR / Jira key / kernel commit<br/>(budget: max_stage_runs · max_depth)"| follow
     follow -.->|"findings/&lt;stage&gt;.md"| fanin
 
-    fanin --> syn["synthesize — cross-reference all findings"]
+    fanin -->|"pipeline.py freeze<br/>seal + lock the fact base"| syn["synthesize — cross-reference all findings (English)"]
     syn --> report[("results/synthesis.md<br/>ranked hypotheses · Confidence + Basis + refs")]
-    report --> qc["4&nbsp;· Quality check<br/>chain verify · reportlint · urlcheck · quotecheck · versioncheck · linkcheck · prosecheck (ja) · two judgment gates (C1/C2)"]
+    syn -.->|"report_language ≠ en"| loc["localize — English draft → Japanese"]
+    loc -.-> report
+    report --> qc["4&nbsp;· Quality check (gates.py)<br/>chain verify · approval · reportlint · urlcheck · quotecheck · versioncheck · linkcheck · prosecheck (ja) · two judgment gates (C1/C2)"]
     qc -.->|"send-back, by sub-code"| syn
+    qc -.->|"C2/prose · translation-only C1/link"| loc
     qc -->|"handoff"| human2(["Human — final call, writes verdict.md"])
 ```
 
@@ -182,10 +201,60 @@ The pipeline has eleven composable stages connected by a universal
   one context the human approves at `→ Proceed?` (`case.yaml`
   `cluster_context`); it never mutates and never sees Secrets or the
   kubeconfig.
-- `localize` runs only when `report_language` ≠ `en`.
+- `localize` runs only when `report_language` ≠ `en`; synthesize always
+  reasons and writes in English first.
 - Reusable investigation patterns (drgn triage, CVE tracing, refuting an
   a-priori hypothesis, goroutine-leak repro, etc.) are inlined into each
-  agent so they travel with the plugin.
+  agent so they travel with the plugin. Tool mechanics (okp-mcp query
+  rules, rh-security-mcp, casket pinning, cloud doc layers) and
+  synthesize's per-mode report templates are progressive-disclosure
+  references under `skills/janus/references/`, loaded only when a brief
+  names them.
+
+| Stage | Role | Tools | Safety | Model |
+|---|---|---|---|---|
+| doc-search | Red Hat docs / CVE / KB (+ ARO/Azure, ROSA/AWS layers) | okp-mcp, rh-docs, rh-security-mcp, rh-api-mcp, mslearn, aws-*, slack | Static | sonnet |
+| source-trace | Version-specific shipped source | casket-mcp (optional) | Static | sonnet |
+| github-trace | Upstream PR / issue / commit (conditional) | github (read-only) | Static | sonnet |
+| jira-trace | Jira tickets (conditional) | atlassian (read-only) | Static | sonnet |
+| lore-trace | Upstream kernel patches, `Fixes:`, -stable, LKML (conditional) | kernel-lore (read-only) | Static | sonnet |
+| cluster-diag | Live OpenShift events, logs, alerts, metrics | openshift-mcp (read-only) | Live read | sonnet |
+| crash-analyze | vmcore / coredump | drgn-mcp, gdb | Static | inherit |
+| iac-author | Authors + statically validates lab IaC | terraform / opentofu / ansible MCP (authoring subset) | Static | sonnet |
+| lab-verify | Verification on a disposable lab | oc, terraform/tofu CLI, bpftrace, linux-mcp | Dynamic | inherit |
+| synthesize | All findings → English report | read only | Static | inherit |
+| localize | English report → Japanese | read only | Static | sonnet |
+| self-improver *(periodic)* | Metrics + improvement proposals | read only | Advisory | inherit |
+| upstream-adviser *(periodic)* | Upstream contribution drafts | okp, rh-security, github, kernel-lore (read-only) | Advisory | inherit |
+
+`inherit` runs on the session's model (Opus under an Opus lead, Sonnet in
+Sonnet-only environments). SKILL.md's roster is the source of truth;
+`validate.py` fails when an agent's `model:` disagrees with it.
+
+### The lead's mechanical steps — `pipeline.py`
+
+The lead keeps the judgment calls (composition, which gap to chase,
+whether a gate passes) and hands the mechanics to
+`skills/janus/scripts/pipeline.py`:
+
+```bash
+pipeline.py init <id> --mode theme --theme "<question>" --tracks documentation,source
+pipeline.py brief cases/<id> doc-search            # deterministic brief → audit/briefs/
+pipeline.py status cases/<id>                      # findings on disk, budget, digest
+pipeline.py brief cases/<id> jira-trace --after doc-search   # a budgeted follow-up hop
+pipeline.py freeze cases/<id>                      # lint, verify, anchor map, seal, lock
+pipeline.py handoff cases/<id> --status done       # gates.py + sendback check, chain.py close
+```
+
+**Budgeted convergence loop.** Follow-ups no longer stop at a fixed one
+round / two stages. Each follow-up is a hop from the stage whose gap it
+closes, and the loop runs until every primary objective has VERIFIED
+evidence, the case's `max_stage_runs` investigation runs are spent
+(default 8), the next hop would exceed `max_depth` (default 3), or no
+routable gap is left. `pipeline.py brief` refuses an over-budget hop and
+that gap goes into the report; raising a limit is your call, in
+`case.yaml`. Full flags and exit codes:
+`skills/janus/references/pipeline-cli.md`.
 
 ## Prerequisites
 
@@ -267,8 +336,8 @@ is always the latest plugin version (tagged releases are cut per version).
 Restart Claude Code so the skills and agents load, then verify:
 
 - `/plugin` — `janus` shows as installed and enabled
-- `/janus` appears in the skill list; the eleven `janus:*` agents appear in
-  the Agent tool list
+- `/janus` appears in the skill list; the 13 `janus:*` agents (11
+  pipeline stages + 2 periodic) appear in the Agent tool list
 
 Day-to-day maintenance:
 
@@ -337,6 +406,29 @@ adding `.agents/plugins.json` (`{"entries": [{"path": "plugins"}]}`).
      `plugins/janus/rules/AGENTS.md` and synced to `.agents/` by
      `scripts/sync-agy-agents.py`.
 
+5. **Phase 2 as one `run_workflow`** — after the Planner approves the
+   composition, the Executor can run fan-out → status → freeze →
+   synthesize [→ localize] → `gates.py` in one workflow:
+
+   ```bash
+   python3 plugins/janus/skills/janus/scripts/agy_pipeline_workflow.py \
+     cases/<id> --stages doc-search,source-trace
+   ```
+
+   It hands back to the Planner (exit 3) on anything needing judgment — an
+   outstanding stage, a lint FAIL, listed gaps, a refused freeze. Re-run
+   with `--resume --accept-gaps` once the Planner has decided; `--dry-run`
+   prints the plan anywhere and launches nothing. Subagent `Model` values
+   come from the rules' Hybrid Subagent Model Table at run time.
+
+6. **MCP safety on Antigravity** — Antigravity calls MCP tools through
+   `call_mcp_tool`, which bypasses the agents' static `tools:` grants. The
+   `hooks/mcp-boundary.py` PreToolUse hook enforces the same boundary on
+   both hosts (no executing / mutating tools, no Secret or kubeconfig
+   reads). The root `hooks.json` and `plugin.json` are generated from the
+   Claude Code files by `python3 scripts/sync-agy-agents.py --tracked`;
+   `--check` (and `validate.py`) fails on drift.
+
 ## What's in the plugin
 
 ```
@@ -349,6 +441,7 @@ plugins/janus/
   skills/janus/scripts/pipeline.py   # lead's mechanical steps: init, brief, status, freeze, handoff + stage budget
   skills/janus/scripts/agy_pipeline_workflow.py # Antigravity run_workflow template for Phase 2
   skills/janus/scripts/gates.py      # runs the eight step-7 checks, prints only non-passes
+  skills/janus/scripts/approvalcheck.py # lab work has an approval on record
   skills/janus/scripts/caselint.py   # case.yaml vocabulary check, run at intake
   skills/janus/scripts/reportlint.py # report structure + recomputed counts (C2/section, C1/basis)
   skills/janus/scripts/sendback.py   # send-back ledger + the stopping rule (round cap, repeats)
@@ -366,13 +459,15 @@ plugins/janus/
   skills/md2pdf/                     # Markdown → PDF (pandoc + weasyprint, CJK)
   skills/okp-doc-search/             # okp-mcp research entry point (→ janus/references/playbook-okp.md)
   skills/ocp-triage-heuristics/      # experiential OCP live-cluster triage reference
-  hooks/                             # secret-safety + evidence-lock/-shell/-drift + findings-truncation (PreToolUse denies) + evidence-chain (PostToolUse auto-seal)
+  plugin.json, hooks.json            # Antigravity manifest + hooks (generated by sync-agy-agents.py --tracked)
+  hooks/                             # secret-safety + evidence-lock/-shell/-drift + findings-truncation (PreToolUse denies) + mcp-boundary (MCP-call deny, both hosts) + evidence-chain (PostToolUse auto-seal)
   agents/                            # 13 agents (patterns inlined; tool playbooks in skills/janus/references/)
     doc-search  source-trace  github-trace  jira-trace  lore-trace
     cluster-diag  crash-analyze  iac-author  lab-verify  synthesize
     localize  self-improver  upstream-adviser
 scripts/validate.py                  # repo consistency checks (CI-friendly, stdlib-only)
-scripts/selftest.py                  # offline self-tests for chain.py / caselint.py / reportlint.py / urlcheck.py / quotecheck.py / versioncheck.py / linkcheck.py / prosecheck.py / hooks
+scripts/selftest.py                  # offline self-tests for every bundled script and hook (incl. pipeline.py, mcp-boundary.py)
+scripts/sync-agy-agents.py           # dual-host sync: Antigravity plugin.json / hooks.json (--tracked, --check) + local .agents/ overrides
 .github/workflows/ci.yml             # runs both on every push / PR
 ```
 
@@ -812,7 +907,7 @@ model in the seat:
 ### Integrity checks (mechanical, before any human-level gate)
 
 Stdlib-only scripts turn "trust the report" into "check the report."
-Seven run at handoff, and a failure sends the report back rather than
+Eight run at handoff, and a failure sends the report back rather than
 shipping it; one runs at intake, on the file that configures the work.
 
 **Most of them run twice, and the first run is the author's own.** Each
@@ -1074,6 +1169,7 @@ prefixes and never changes a verdict; each script stays a standalone CLI.
 ```
 $ python3 scripts/gates.py cases/<id>
 chain         PASS  OK: chain intact (cases/<id>/chain.jsonl)
+approval      PASS  OK: no lab-verify findings — no dynamic stage to approve
 reportlint    FAIL
   FAIL: C2/section: Execution Metadata says evidence basis VERIFIED: 4, the findings hold 3
   FAIL: C1/basis: H2 (line 71) ranks HIGH on F7=REASONED — HIGH needs one
@@ -1085,7 +1181,7 @@ versioncheck  PASS  OK: 6 source Ref(s) version-pinned
 linkcheck     PASS  OK: 18/18 evidence links resolve
 prosecheck    SKIP
   report_language is en
-gates: 2 FAIL (reportlint quotecheck), 4 PASS, 1 SKIP
+gates: 2 FAIL (reportlint quotecheck), 5 PASS, 1 SKIP
 ```
 
 Every check and the lock hook have offline self-tests
@@ -1102,7 +1198,10 @@ and PR — no npm install needed, because the prose rules are stdlib.
 
 Read-only. Dead-artifact analysis (vmcore) is autonomous-safe; live-target work
 (lab provisioning, dynamic tracing) requires explicit human approval and a
-disposable lab, never production. Never spoofs guardrails; the final
+disposable lab, never production. cluster-diag's live reads run only on the
+cluster context you approve at `→ Proceed?`, through an allowlist of read
+tools, with `hooks/mcp-boundary.py` denying mutations and Secret /
+kubeconfig reads at call time. Never spoofs guardrails; the final
 root-cause call is the human's.
 
 ## License

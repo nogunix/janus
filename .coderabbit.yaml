@@ -26,13 +26,19 @@ reviews:
         - Scripts must remain Python standard-library-only (no third-party packages; CI runs offline with no install step).
         - Integrity and gate checks must fail open when a negative cannot be proven (e.g., unreachable network or SSO-gated URLs downgrade to a notice rather than failing).
         - Never hardcode versioned model IDs (`claude-<family>-<N>`); use family aliases (`opus`, `sonnet`, `haiku`, `inherit`) only.
-        - Preserve security boundaries in `secret-safety.py`, `evidence-lock.py`, `evidence-shell.py`, and `evidence-chain.py`.
+        - Preserve security boundaries in `secret-safety.py`, `evidence-lock.py`, `evidence-shell.py`, `evidence-drift.py`, `findings-truncation.py`, `evidence-chain.py`, and `mcp-boundary.py`.
+        - `hooks/mcp-boundary.py` must behave identically for Claude Code (`mcp__<server>__<tool>`) and Antigravity (`call_mcp_tool` / `mcp_*`) payloads; never loosen its denies on executing/mutating tools or on argument-level credential reads (`configuration_view`, `Secret` / OAuth-token resources on OpenShift/Kubernetes servers). New denies need a `test_mcp_boundary_hook` case in `scripts/selftest.py`.
+        - `pipeline.py` does mechanics only (init, brief, status, freeze, handoff); composition, follow-up routing and gate verdicts stay with the lead. Budget limits (`max_stage_runs`, `max_depth`) must come from `caselint.budget()`, the same function `caselint.py` validates with. Briefs are written under `audit/briefs/` (outside the chain and the fan-in lock).
+        - `prosecheck.py` stays deterministic and offline: no LLM or CLI backend; textlint is an optional secondary backend only.
+        - Every behaviour change needs a `scripts/selftest.py` case; `validate.py` checks need a case in `test_validate_progressive_disclosure` or an equivalent selftest.
 
     - path: "plugins/janus/agents/**/*.md"
       instructions: |
         - `model:` in frontmatter must be a family alias (`opus`, `sonnet`, `haiku`, `inherit`), never a versioned model ID.
-        - Tool grants for Terraform and Ansible MCP servers must be explicitly enumerated, never wildcarded (`mcp__terraform__*` and executing ansible tools such as `ansible_navigator` / `ade_setup_environment` are forbidden).
-        - Adding or removing an agent stage requires corresponding updates in `plugins/janus/skills/janus/SKILL.md`, `README.md`, and `plugins/janus/plugin.json`.
+        - Tool grants for Terraform, OpenTofu and Ansible MCP servers must be explicitly enumerated, never wildcarded (`mcp__terraform__*` and executing ansible tools such as `ansible_navigator` / `ade_setup_environment` are forbidden).
+        - OpenShift MCP grants (`openshift-mcp` / `openshift-mcp-server`) must stay within the read-only allowlist in `validate.py`'s `validate_cluster_read_grants()`; `configuration_view` is barred under every server name. Only `cluster-diag` holds OpenShift MCP read grants (and only on the `cluster_context` approved at step 2); `lab-verify` runs `oc` via Bash only after `review-queue/APPROVE_<id>.md`.
+        - Progressive disclosure: rules an agent applies on every run (Basis semantics, version pinning, quoting, gate sub-codes, `model:` recording) stay in the agent; only tool mechanics move to `skills/janus/references/` playbooks. Every backticked `references/...` path must exist, and the agent's reference table must name when to read it.
+        - Adding or removing an agent stage requires corresponding updates in `plugins/janus/skills/janus/SKILL.md` (roster + Model strategy tables), `README.md` (including the spelled-out stage count), and `plugins/janus/.claude-plugin/plugin.json`'s description (then `scripts/sync-agy-agents.py --tracked`).
         - Agent-to-agent prompt instructions should be written in English.
 
     - path: "plugins/janus/skills/**/{SKILL.md,references/**/*.md}"
@@ -40,11 +46,19 @@ reviews:
         - Keep `SKILL.md` lean; move conditional or detailed documentation to `references/` and ensure every file in `references/` is explicitly named in its `SKILL.md`.
         - References to another skill's files must use `<skill>/references/...` rather than bare `references/...`.
         - Never include versioned model IDs (`claude-<family>-<N>`).
+        - The janus `SKILL.md` body must stay under `validate.py`'s 24,000-byte cap (Antigravity limit).
+        - okp-mcp mechanics have one home, `skills/janus/references/playbook-okp.md`; a doc_id format table anywhere else is a regression (`validate_okp_doc_id_sync()`).
+        - `report-template-artifact.md` / `report-template-theme.md` must keep every section and Execution Metadata row `reportlint.py` requires (`validate_report_templates()`).
+        - Agent-facing content stays in English; Japanese only where it is matched or emitted (trigger phrases, output data).
 
-    - path: "plugins/janus/{.claude-plugin/,}plugin.json"
+    - path: "plugins/janus/rules/AGENTS.md"
       instructions: |
-        - Ensure `plugins/janus/.claude-plugin/plugin.json` and `plugins/janus/plugin.json` keep identical `version` values.
-        - Any version bump must have a matching section in `CHANGELOG.md` in the same commit/PR.
+        - Antigravity Planner/Executor rules must stay consistent with the janus `SKILL.md` steps (budgeted convergence loop, localize short-circuit, `pipeline.py` commands) and its Hybrid Subagent Model Table with `PRO_AGENTS` in `scripts/sync-agy-agents.py` (`agy_pipeline_workflow.py` parses that table at run time).
+
+    - path: "plugins/janus/{.claude-plugin/plugin.json,plugin.json,hooks.json,hooks/hooks.json}"
+      instructions: |
+        - `plugins/janus/.claude-plugin/plugin.json` and `plugins/janus/hooks/hooks.json` are the source of truth; `plugins/janus/plugin.json` and `plugins/janus/hooks.json` are generated by `python3 scripts/sync-agy-agents.py --tracked` and must not be hand-edited (`--check` / `validate.py` fail on drift).
+        - Any version bump must have a matching section in `CHANGELOG.md` in the same commit/PR. Tags are created by `.github/workflows/release.yml`, never by hand.
 
     - path: ".github/workflows/**"
       instructions: |
