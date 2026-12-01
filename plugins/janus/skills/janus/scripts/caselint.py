@@ -18,7 +18,10 @@ is *accepted* downstream rather than rejected.
   FAIL  a missing required key (`id`, `received_at`, `mode`, `status`);
         a `mode` / `status` / `tracks` / `report_language` value outside
         its vocabulary; `mode: artifact` with no artifact to analyse;
-        `mode: theme` with no theme; a malformed `version_scope`.
+        `mode: theme` with no theme; a malformed `version_scope`; the
+        `cluster` track with no `cluster_context` (cluster-diag would read
+        whichever cluster its kubeconfig happens to select, and step 2
+        could not name the cluster the human is approving).
   warn  no `tracks` (the lead composes the pipeline by hand); no
         `objectives` (the Objectives Assessment gets derived rather than
         declared); a version named in the theme with no `version_scope`
@@ -40,7 +43,8 @@ from pathlib import Path
 MODES = ("artifact", "theme")
 STATUSES = ("intake", "scheduled", "in_progress", "needs_human", "done", "failed")
 # The composition table in SKILL.md — a track outside it maps to no stage.
-TRACKS = ("documentation", "source", "debug", "iac", "github", "jira", "sno", "vm")
+TRACKS = ("documentation", "source", "debug", "iac", "github", "jira", "lore",
+          "cluster", "sno", "vm")
 LANGUAGES = ("en", "ja")
 REQUIRED = ("id", "received_at", "mode", "status")
 
@@ -179,12 +183,18 @@ def check_tracks(case, problems, warnings):
             "be applied, so the lead composes by hand"
         )
         return
-    for track in _as_list(case["tracks"]):
+    tracks = _as_list(case["tracks"])
+    for track in tracks:
         if track not in TRACKS:
             problems.append(
                 f"tracks: `{track}` is not one of {', '.join(TRACKS)} — "
                 "it composes no stage"
             )
+    if "cluster" in tracks and not str(case.get("cluster_context") or "").strip():
+        problems.append(
+            "tracks: `cluster` with no `cluster_context` — cluster-diag reads "
+            "a live cluster, and step 2 must name which one the human approves"
+        )
 
 
 def check_scope(case, problems):

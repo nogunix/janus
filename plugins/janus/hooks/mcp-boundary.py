@@ -27,6 +27,13 @@ Claude Code (`mcp__*`) and Antigravity (`call_mcp_tool` / `mcp_*`):
      `merge_pull_request`, `create_pull_request_review`,
      `create_or_update_file`, `push_files`, `delete_file`, `create_branch`,
      `fork_repository`, `create_repository`)
+   - `openshift-mcp` / `openshift-mcp-server` / Kubernetes MCP: cluster-
+     mutating tools (`pods_exec`, `pods_run`, `pods_delete`,
+     `resources_create_or_update`, `resources_delete`, `resources_scale`,
+     `nodes_debug_exec`, `helm_install`, `helm_uninstall`, `vm_*`
+     create/clone/lifecycle, alert-rule and silence writes, and the
+     debug-pod launchers `exec_dns_in_pod`, `tcpdump`, `pwru`). cluster-diag
+     is a live *read*; mutation belongs to lab-verify's approved window.
 
 2. **No cluster credentials or Secret payloads in context via MCP**:
    - `openshift-mcp` / Kubernetes MCP:
@@ -107,6 +114,35 @@ GITHUB_MUTATING_TOOLS = {
     "create_branch",
     "fork_repository",
     "create_repository",
+}
+
+# Matched only on servers whose name says Kubernetes/OpenShift, because
+# names such as `create_silence` or `vm_create` are not unambiguous alone.
+KUBE_SERVER_HINTS = ("openshift", "kubernetes", "k8s")
+
+KUBE_MUTATING_TOOLS = {
+    "pods_exec",
+    "pods_run",
+    "pods_delete",
+    "resources_create_or_update",
+    "resources_delete",
+    "resources_scale",
+    "nodes_debug_exec",
+    "helm_install",
+    "helm_uninstall",
+    "vm_create",
+    "vm_create_from_template",
+    "vm_clone",
+    "vm_lifecycle",
+    "create_alert_rule",
+    "update_alert_rule",
+    "delete_alert_rules",
+    "create_silence",
+    "update_silence",
+    "delete_silence",
+    "exec_dns_in_pod",
+    "tcpdump",
+    "pwru",
 }
 
 SENSITIVE_KUBE_KINDS = {
@@ -196,6 +232,14 @@ def denied_reason(tool_name: str, tool_args: dict[str, Any]) -> str | None:
         return (
             f"Blocked: GitHub MCP `{tool}` writes to upstream repositories. "
             "JANUS never opens or modifies issues, PRs, or branches autonomously."
+        )
+
+    if any(h in server_norm for h in KUBE_SERVER_HINTS) and tool in KUBE_MUTATING_TOOLS:
+        return (
+            f"Blocked: Kubernetes/OpenShift MCP `{tool}` mutates the cluster or "
+            "launches a pod on it. JANUS live reads (cluster-diag) never mutate; "
+            "lab changes run only in approved `lab-verify` via explicit shell "
+            "commands recorded in `audit/`."
         )
 
     if tool in ("resources_get", "resources_list"):

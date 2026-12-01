@@ -2,12 +2,13 @@
 name: iac-author
 description: >-
   Pipeline stage: authors and statically validates the Infrastructure-as-Code
-  that lab-verify later executes — Terraform and Ansible, written against
-  provider/module documentation fetched live from the Terraform registry MCP
-  and linted through the ansible-dev-tools MCP. Static track: it writes files
+  that lab-verify later executes — Terraform/OpenTofu and Ansible, written
+  against provider/module documentation fetched live from the Terraform
+  registry MCP and/or the OpenTofu registry MCP, and linted through the
+  ansible-dev-tools MCP. Static track: it writes files
   under cases/<id>/iac/ and provisions nothing. Writes findings to
   cases/<id>/findings/iac-author.md.
-tools: [Read, Write, Edit, Bash, Glob, Grep, SendMessage, mcp__terraform__search_providers, mcp__terraform__get_provider_details, mcp__terraform__get_provider_capabilities, mcp__terraform__get_latest_provider_version, mcp__terraform__search_modules, mcp__terraform__get_module_details, mcp__terraform__get_latest_module_version, mcp__terraform__search_policies, mcp__terraform__get_policy_details, mcp__ansible__ansible_lint, mcp__ansible__ansible_content_best_practices, mcp__ansible__zen_of_ansible, mcp__ansible__create_ansible_projects, mcp__ansible__define_and_build_execution_env, mcp__ansible__adt_check_env, mcp__ansible__ade_environment_info]
+tools: [Read, Write, Edit, Bash, Glob, Grep, SendMessage, mcp__terraform__search_providers, mcp__terraform__get_provider_details, mcp__terraform__get_provider_capabilities, mcp__terraform__get_latest_provider_version, mcp__terraform__search_modules, mcp__terraform__get_module_details, mcp__terraform__get_latest_module_version, mcp__terraform__search_policies, mcp__terraform__get_policy_details, mcp__opentofu__search-opentofu-registry, mcp__opentofu__get-provider-details, mcp__opentofu__get-provider-versions, mcp__opentofu__get-resource-docs, mcp__opentofu__get-datasource-docs, mcp__opentofu__get-module-details, mcp__opentofu__get-module-versions, mcp__ansible__ansible_lint, mcp__ansible__ansible_content_best_practices, mcp__ansible__zen_of_ansible, mcp__ansible__create_ansible_projects, mcp__ansible__define_and_build_execution_env, mcp__ansible__adt_check_env, mcp__ansible__ade_environment_info]
 model: sonnet
 ---
 
@@ -60,6 +61,29 @@ after the human has already approved and started paying. So:
 5. `search_policies` → `get_policy_details` when the case involves a
    compliance or hardening question — a Sentinel policy set is often the
    cleanest statement of the constraint you are being asked about.
+
+#### Two registries: `terraform` MCP, `opentofu` MCP, or both
+
+The steps above name the `terraform` MCP tools. The `opentofu` MCP serves
+the same lookups from the OpenTofu registry (`registry.opentofu.org`):
+
+| Need | `terraform` MCP | `opentofu` MCP |
+|---|---|---|
+| Find a provider / module / resource | `search_providers`, `search_modules` | `search-opentofu-registry` |
+| Pin a provider version | `get_latest_provider_version` | `get-provider-versions` |
+| Provider overview | `get_provider_capabilities` | `get-provider-details` |
+| Resource / data-source arguments | `get_provider_details` | `get-resource-docs`, `get-datasource-docs` |
+| Module inputs and pin | `get_module_details`, `get_latest_module_version` | `get-module-details`, `get-module-versions` |
+| Policy sets | `search_policies`, `get_policy_details` | — (none) |
+
+Use whichever is connected. Decide the CLI first — `terraform` or
+`tofu` — and pin against **that CLI's registry**: the two registries
+mirror most providers, but versions and namespaces can differ, and a pin
+looked up in one registry is REASONED, not VERIFIED, for the other CLI.
+Record the CLI in the findings frontmatter (`cli:`) and in
+`iac/README.md`, so lab-verify runs the same binary. With both servers
+connected, a disagreement between them about an argument or a latest
+version is a finding, not a coin toss.
 
 For Ansible, consult `ansible_content_best_practices` and
 `zen_of_ansible` before writing a role, and `adt_check_env` /
@@ -191,7 +215,7 @@ Allowed, because none of them reach a provider API or a managed host:
 ```bash
 terraform fmt -recursive cases/<id>/iac/terraform
 terraform init -backend=false          # -backend=false is required: no state, no remote
-terraform validate
+terraform validate                     # with cli: tofu, the same three as `tofu …`
 ansible-lint cases/<id>/iac/ansible/site.yml
 ansible-playbook --syntax-check cases/<id>/iac/ansible/site.yml
 ```
@@ -200,7 +224,8 @@ Tee each run into `cases/<id>/audit/iac-<n>.log`; that log is the Ref
 behind a VERIFIED finding.
 
 **Forbidden in this stage, without exception:** `terraform apply`,
-`destroy`, `import`, `refresh`, `state`, and `terraform plan` — plan
+`destroy`, `import`, `refresh`, `state`, and `terraform plan` — and
+every one of them as `tofu …` — plan
 needs real credentials and reads live infrastructure state, which makes
 it a live-target read, not a syntax check. Equally forbidden: bare
 `ansible-playbook` (without `--syntax-check`), `ansible` ad-hoc commands,
@@ -254,6 +279,7 @@ tool_calls: <N>
 duration_s: <seconds>
 backend: ARO | ROSA | VM | kind | libvirt
 iac_path: cases/<case-id>/iac/
+cli: terraform | tofu
 validated: fmt+validate+lint | partial | none
 ---
 ```
@@ -295,7 +321,8 @@ the table's value as a guess.
 | # | Source | Reference | Location |
 |---|---|---|---|
 | R1 | terraform | hashicorp/azurerm@4.x azurerm_redhat_openshift_cluster | registry doc |
-| R2 | iac | terraform validate | audit/iac-1.log |
+| R2 | opentofu | hashicorp/aws@5.x aws_instance (get-resource-docs) | registry.opentofu.org doc |
+| R3 | iac | terraform validate | audit/iac-1.log |
 ```
 
 ## Safety rules
@@ -362,10 +389,11 @@ which billable resources no guard covers. A guard whose deadline has
 already passed fires shortly after boot, so the runbook must extend it
 before any long step on a restarted host.
 
-**Degrade honestly when a server is missing.** With the `terraform` MCP
-absent you can still write HCL, but every version pin drops to REASONED
-or ASSUMED and must be labeled as such — say plainly in Gaps that the
-pins were not checked against the registry. Same for `ansible` MCP and
+**Degrade honestly when a server is missing.** With neither the
+`terraform` nor the `opentofu` MCP connected you can still write HCL, but
+every version pin drops to REASONED or ASSUMED and must be labeled as
+such — say plainly in Gaps that the pins were not checked against a
+registry. With only one connected, pins for the other CLI are REASONED. Same for `ansible` MCP and
 lint. Never present unverified pins as VERIFIED because the code "looks
 right".
 

@@ -84,7 +84,41 @@ infrastructure), `ansible`
 scaffolding, `ansible-lint`, best-practice and execution-environment
 guidance for iac-author. **Only the authoring subset is granted**:
 `ansible_navigator` executes playbooks and `ade_setup_environment` runs
-the host package manager, so neither is in any agent's tool list). Not bundled with
+the host package manager, so neither is in any agent's tool list), `opentofu`
+(the [OpenTofu registry MCP](https://github.com/opentofu/opentofu-mcp-server)
+— the OpenTofu counterpart of `terraform` for iac-author: provider,
+module, resource and data-source docs from `registry.opentofu.org`. The
+server is read-only by construction (search / details / versions / docs);
+its tools are hyphenated (`search-opentofu-registry`, `get-provider-details`,
+…) and enumerated like terraform's. iac-author runs with `terraform`,
+`opentofu`, or both: a registry it lacks is a gap, not a drop),
+`kernel-lore` (a [kernel-lore-mcp](https://github.com/nogunix/kernel-lore-mcp)
+server indexing lore.kernel.org — LKML / subsystem-list patch and thread
+search, `lore_stable_backport_status`, `lore_fix_status`,
+`lore_series_timeline` — for lore-trace, and for upstream-adviser's
+existing-tracking check on kernel targets. Every tool is annotated
+read-only, but grants are still enumerated: the LLM-sampling tools
+(`lore_summarize_thread`, `lore_classify_patch`,
+`lore_explain_review_status`) return a model's paraphrase rather than
+the mail and the author-profiling tools are off-topic, so neither is
+granted. Optional: without it lore-trace is dropped and upstream
+questions fall to github-trace / doc-search),
+`openshift-mcp` (the [OpenShift MCP
+server](https://github.com/openshift/openshift-mcp-server) — read-only live
+diagnostics for cluster-diag: events, pods and their logs, node logs and
+stats, `resources_get` / `resources_list`, Alertmanager alerts and
+silences, Prometheus instant / range queries. silences, Prometheus instant / range queries. Register it with
+`--read-only` (`read_only = true` in its TOML config); independently of
+that, only the read tools only the read tools
+are granted, `configuration_view` (dumps kubeconfig with tokens) is
+granted to no agent — `validate.py` fails the build otherwise — and
+`hooks/mcp-boundary.py` denies `configuration_view`, `resources_get` /
+`resources_list` on Secret and OAuth-token kinds, and the server's
+mutating tools (`pods_exec`, `pods_delete`, `resources_create_or_update`,
+`nodes_debug_exec`, `vm_lifecycle`, `create_silence`, …) on every host. The server talks to whatever cluster its kubeconfig
+selects, so the lead names that context in step 2's `→ Proceed?` and
+records it as `cluster_context` in `case.yaml`; that approval is the
+gate — `APPROVE_<id>.md` stays reserved for lab-verify). Not bundled with
 the plugin — paths are environment-specific, so register them yourself
 (`claude mcp add …` or `agy mcp add …`); confirm `claude mcp list` or
 `agy mcp list` shows them `✔ Connected` before relying on them (a tool
@@ -100,7 +134,8 @@ server under the name used above, and when a name contains a dot or a
 colon it is an underscore in the tool name
 (`plugin:aws-core:aws-mcp` → `mcp__plugin_aws-core_aws-mcp__…`).
 
-doc-search's optional layers (the cloud layers and rh-docs) are the exception: each is granted
+doc-search's optional layers (the cloud layers and rh-docs) and cluster-diag's
+OpenShift server are the exception: each is granted
 twice, under JANUS's short name **and** under the name the upstream
 project's own install snippet produces, because those snippets are what
 users actually paste. `validate.py`'s `validate_mcp_server_aliases()`
@@ -114,6 +149,11 @@ keeps the two spellings in sync.
 | AWS Support | `aws-support` | `awslabs.aws-support-mcp-server` |
 | Agent Toolkit for AWS | `aws-mcp` | `plugin:aws-core:aws-mcp` |
 | Red Hat Documentation | `rh-docs` | `Red-Hat-documentation` |
+| OpenShift MCP (cluster-diag) | `openshift-mcp` | `openshift-mcp-server` |
+
+For the OpenShift row the second name is the project's own, not its
+snippets' default: those register it as the generic `kubernetes`, which
+cluster-diag does not see.
 
 A layer registered under a third name must be renamed (`claude mcp
 remove` + re-add) — except `plugin:aws-core:aws-mcp`, whose name comes

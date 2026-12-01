@@ -6,7 +6,7 @@ When running JANUS under Google Antigravity (`agy`) with **Orchestrator (Argon)*
 
 ### Phase 1 — Intake & Pipeline Presentation (Steps 1–2)
 - **Planner (Argon)**: Derives `case.yaml` fields (`id`, `mode`, `tracks`, `version_scope`, `report_language`, `objectives`, and `theme` or `artifacts`), checks connected MCP servers, determines pipeline composition, and calls `exit_plan_mode` with the exact `case.yaml` content and pipeline summary.
-- **Executor**: Writes `cases/<id>/case.yaml` via `write_file`, runs `python3 plugins/janus/skills/janus/scripts/caselint.py cases/<id>`, presents the pipeline summary (`→ Proceed?`), and ends the turn to wait for user approval.
+- **Executor**: Writes `cases/<id>/case.yaml` via `write_file`, runs `python3 plugins/janus/skills/janus/scripts/caselint.py cases/<id>`, presents the pipeline summary (`→ Proceed?`, naming the `cluster_context` and API server on the `Live read` line when `cluster-diag` is composed), and ends the turn to wait for user approval.
 
 ### Phase 2 — Static Fan-out, Fan-in Digest & Synthesis (Steps 3–6)
 - **Planner (Argon)**: Once the user approves the pipeline, prepares stage briefs (including relevant `janus-lessons`, `ocp-triage-heuristics`, platform reference paths, and the verbatim Stage contract) and calls `exit_plan_mode`.
@@ -15,7 +15,7 @@ When running JANUS under Google Antigravity (`agy`) with **Orchestrator (Argon)*
   2. On wakeup, verify via `ls cases/<id>/findings/*.md` that **all** composed static stages have written their findings (if any composed stages are still running, wait for them to finish, or explicitly record timed-out stages before proceeding), then run `python3 plugins/janus/skills/janus/scripts/findings.py digest cases/<id>`.
   3. Hands back (`enter_plan_mode` / `[plan review]`) to Planner if:
      - `iac-author` completed and `lab-verify` is in the pipeline with human approval still pending (i.e. `review-queue/APPROVE_<id>.md` is not yet approved and `lab-verify` has not run — Step 4 dynamic stage approval gate; after an approved `lab-verify` run completes, proceed to synthesis), OR
-     - `findings.py digest` reveals stage failures, `lint FAIL`, or follow-up gap signals (`github-trace`, `jira-trace`, `source-trace`, supplemental searches) requiring judgment (Step 5).
+     - `findings.py digest` reveals stage failures, `lint FAIL`, or follow-up gap signals (`github-trace`, `jira-trace`, `lore-trace`, `source-trace`, supplemental searches) requiring judgment (Step 5).
   4. Otherwise, seals and locks the evidence chain (`chain.py verify cases/<id>`, `chain.py seal cases/<id>`, `chain.py lock cases/<id>`), generates the anchor map (`anchors.py cases/<id>/findings/`), invokes `synthesize` (`Model: "pro"`), invokes `localize` (`Model: "inherit"`, when `report_language` ≠ `en`), runs `python3 plugins/janus/skills/janus/scripts/gates.py cases/<id>`, and hands back (`enter_plan_mode`) to Planner for Step 7 judgment review.
 
 ### Phase 3 — Quality Check & Handoff (Step 7)
@@ -33,6 +33,8 @@ Pass the `Model` argument explicitly when invoking stages via `invoke_subagent` 
 | `source-trace` | `"inherit"` | Fast Executor tier for casket-mcp tracing and diffing |
 | `github-trace` | `"inherit"` | Fast Executor tier for GitHub PR/issue reading |
 | `jira-trace` | `"inherit"` | Fast Executor tier for Jira ticket reading |
+| `lore-trace` | `"inherit"` | Fast Executor tier for kernel mailing-list search and thread reading |
+| `cluster-diag` | `"inherit"` | Fast Executor tier for read-only live cluster queries |
 | `crash-analyze` | `"pro"` | Heavy reasoning for vmcore/coredump forensics |
 | `iac-author` | `"inherit"` | Fast Executor tier for registry lookup and IaC templating |
 | `lab-verify` | `"pro"` | Heavy reasoning for live cluster verification and tracing |

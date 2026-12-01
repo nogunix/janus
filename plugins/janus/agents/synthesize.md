@@ -19,6 +19,8 @@ Read everything in `cases/<id>/findings/`:
 - `source-trace.md` — versioned source findings
 - `github-trace.md` — upstream PR/issue/commit deep-dive (conditional stage)
 - `jira-trace.md` — Jira ticket deep-dive (conditional stage)
+- `lore-trace.md` — upstream kernel mailing-list deep-dive (conditional stage)
+- `cluster-diag.md` — read-only live cluster observations (`cluster` track)
 - `crash-analyze.md` — vmcore/coredump analysis
 - `lab-verify.md` — live cluster verification results
 
@@ -232,6 +234,8 @@ estimate, and never carry a count forward from an earlier draft.
 | source | component@NVR file:line | https://github.com/<org>/<repo>/blob/<sha>/<path>#L<line> (from finding; else local ref) |
 | drgn | script | [audit/drgn-N.log](../audit/drgn-N.log) |
 | lab | command (ver) | [audit/lab-N.log](../audit/lab-N.log) |
+| lore | <subject> (<message-id>) | https://lore.kernel.org/all/<message-id>/ |
+| cluster | tool + arguments (context) | [audit/cluster-diag-N.txt](../audit/cluster-diag-N.txt) |
 
 ## Stages Used
 | Stage | Status | Findings |
@@ -240,6 +244,8 @@ estimate, and never carry a count forward from an earlier draft.
 | source-trace | complete/partial/missing | N |
 | github-trace | complete/partial/missing/not-triggered | N |
 | jira-trace | complete/partial/missing/not-triggered | N |
+| lore-trace | complete/partial/missing/not-triggered | N |
+| cluster-diag | complete/partial/missing | N |
 | crash-analyze | complete/partial/missing | N |
 | lab-verify | complete/partial/missing | N |
 ```

@@ -66,7 +66,8 @@ using SCSI-3 persistent reservations over multipath?
 → version-diff investigation across layers (kernel, RHEL userspace,
 CNV). When a stage surfaces a KubeVirt PR or an `RHEL-NNNNN` ticket it
 cannot open, the lead launches `github-trace` / `jira-trace` follow-ups
-at fan-in. For ARO cases, mslearn covers the Azure layer; for ROSA cases,
+at fan-in (and `lore-trace` for an upstream kernel commit or LKML
+thread). For ARO cases, mslearn covers the Azure layer; for ROSA cases,
 the AWS MCP servers cover the AWS layer.
 
 Japanese prompts work the same way — the skill triggers on phrases like
@@ -135,8 +136,8 @@ flowchart TD
     lv -.-> fanin
     fanin["3&nbsp;· Fan-in — read findings, spot gaps"]
 
-    follow["github-trace · jira-trace<br/>(conditional, read-only)"]
-    fanin -.->|"a stage surfaced a<br/>PR / Jira key"| follow
+    follow["github-trace · jira-trace · lore-trace<br/>(conditional, read-only)"]
+    fanin -.->|"a stage surfaced a<br/>PR / Jira key / kernel commit"| follow
     follow -.->|"findings/&lt;stage&gt;.md"| fanin
 
     fanin --> syn["synthesize — cross-reference all findings"]
@@ -165,7 +166,7 @@ flowchart LR
 
 ### Pipeline stages
 
-The pipeline has nine composable stages connected by a universal
+The pipeline has eleven composable stages connected by a universal
 `findings/*.md` format, plus two periodic agents:
 
 ```
@@ -173,8 +174,14 @@ The pipeline has nine composable stages connected by a universal
   | synthesize [| localize]
 ```
 
-- `github-trace` and `jira-trace` join conditionally when another stage
-  surfaces an upstream PR/issue or a Jira ticket.
+- `github-trace`, `jira-trace` and `lore-trace` join conditionally when
+  another stage surfaces an upstream PR/issue, a Jira ticket, or an
+  upstream kernel commit / `Fixes:` tag / LKML thread.
+- `cluster-diag` reads a live OpenShift cluster (events, pod and node
+  logs, alerts, Prometheus) from the `cluster` track — read-only, on the
+  one context the human approves at `→ Proceed?` (`case.yaml`
+  `cluster_context`); it never mutates and never sees Secrets or the
+  kubeconfig.
 - `localize` runs only when `report_language` ≠ `en`.
 - Reusable investigation patterns (drgn triage, CVE tracing, refuting an
   a-priori hypothesis, goroutine-leak repro, etc.) are inlined into each
@@ -203,16 +210,19 @@ dependencies** below for setup commands).
 | [drgn-mcp](https://github.com/walac/drgn-mcp) | crash-analyze (vmcore) | For crash cases |
 | [GitHub MCP](https://github.com/github/github-mcp-server) | github-trace, upstream-adviser | Optional |
 | [Atlassian Rovo MCP](https://support.atlassian.com/atlassian-rovo-mcp-server/) | jira-trace | Optional |
+| [kernel-lore-mcp](https://github.com/nogunix/kernel-lore-mcp) | lore-trace, upstream-adviser | Optional |
+| [openshift-mcp-server](https://github.com/openshift/openshift-mcp-server) | cluster-diag (live read-only) | For live-cluster cases |
 | [mslearn](https://github.com/MicrosoftDocs/mcp) | doc-search (ARO/Azure layer) | For ARO cases |
 | [aws-knowledge](https://knowledge-mcp.global.api.aws) | doc-search (ROSA/AWS layer) | For ROSA cases |
 | [terraform-mcp-server](https://github.com/hashicorp/terraform-mcp-server) | iac-author | For lab IaC |
+| [opentofu-mcp-server](https://github.com/opentofu/opentofu-mcp-server) | iac-author (alternative or addition to terraform) | For lab IaC |
 | [ansible-dev-tools](https://github.com/ansible/ansible-dev-tools) | iac-author | For lab IaC |
 | [linux-mcp-server](https://github.com/rhel-lightspeed/linux-mcp-server) | lab-verify | For live verification |
 | [slack-mcp](https://github.com/redhat-community-ai-tools/slack-mcp) | doc-search (team context) | Optional |
 
 Register each server under the name used here — a subagent's tool list is a
 fixed enumeration, so a differently named server is invisible to the stage.
-doc-search's optional layers (cloud docs, rh-docs) accept their upstream default names too;
+doc-search's optional layers (cloud docs, rh-docs) and cluster-diag's OpenShift server accept a second name too;
 see [Server names matter](#server-names-matter).
 
 ### Optional CLI tools
@@ -275,7 +285,7 @@ root `hooks.json`. Install from a local clone:
 
 ```bash
 agy plugin install ~/janus/plugins/janus
-agy agent                           # verify the 11 agents are listed
+agy agent                           # verify the 13 agents are listed
 ```
 
 Or enable workspace-level discovery when working directly inside a clone by
@@ -320,7 +330,7 @@ adding `.agents/plugins.json` (`{"entries": [{"path": "plugins"}]}`).
      heavy-reasoning stages (`crash-analyze`, `lab-verify`, `synthesize`,
      `self-improver`, `upstream-adviser`) and `Model: "inherit"` for all other
      stages (`doc-search`, `source-trace`, `github-trace`, `jira-trace`,
-     `iac-author`, `localize`). This policy is loaded automatically via
+     `lore-trace`, `cluster-diag`, `iac-author`, `localize`). This policy is loaded automatically via
      `plugins/janus/rules/AGENTS.md` and synced to `.agents/` by
      `scripts/sync-agy-agents.py`.
 
@@ -352,10 +362,10 @@ plugins/janus/
   skills/okp-doc-search/             # okp-mcp research know-how (queries, doc_id rules)
   skills/ocp-triage-heuristics/      # experiential OCP live-cluster triage reference
   hooks/                             # secret-safety + evidence-lock/-shell/-drift + findings-truncation (PreToolUse denies) + evidence-chain (PostToolUse auto-seal)
-  agents/                            # 11 agents (patterns inlined into each)
-    doc-search  source-trace  github-trace  jira-trace  crash-analyze
-    iac-author  lab-verify  synthesize  localize  self-improver
-    upstream-adviser
+  agents/                            # 13 agents (patterns inlined into each)
+    doc-search  source-trace  github-trace  jira-trace  lore-trace
+    cluster-diag  crash-analyze  iac-author  lab-verify  synthesize
+    localize  self-improver  upstream-adviser
 scripts/validate.py                  # repo consistency checks (CI-friendly, stdlib-only)
 scripts/selftest.py                  # offline self-tests for chain.py / caselint.py / reportlint.py / urlcheck.py / quotecheck.py / versioncheck.py / linkcheck.py / prosecheck.py / hooks
 .github/workflows/ci.yml             # runs both on every push / PR
@@ -547,6 +557,11 @@ becomes an underscore in the tool name.
 | AWS Support | `aws-support` | `awslabs.aws-support-mcp-server` |
 | Agent Toolkit for AWS | `aws-mcp` | `plugin:aws-core:aws-mcp` |
 | Red Hat Documentation | `rh-docs` | `Red-Hat-documentation` |
+| OpenShift MCP (cluster-diag) | `openshift-mcp` | `openshift-mcp-server` |
+
+For OpenShift the second name is the project's own: its README snippets
+register the server as the generic `kubernetes`, which cluster-diag does
+not see — rename it.
 
 Registering under any **third** name will not work: rename it to one of
 the two (`claude mcp remove <name>` then re-add), except for the plugin-
@@ -582,6 +597,42 @@ granted only `getJiraIssue` / `searchJiraIssuesUsingJql` / `search`, and
 `executeDestructive` (JANUS never creates, edits, comments on, or
 transitions tickets). Without this server, jira-trace is skipped and
 ticket references stay in the report as gaps.
+
+### kernel-lore — optional, upstream kernel mailing-list archive
+[kernel-lore-mcp](https://github.com/nogunix/kernel-lore-mcp) indexes
+lore.kernel.org (LKML and subsystem lists) for patch, thread and trailer
+search plus `lore_stable_backport_status`, `lore_fix_status` and
+`lore_series_timeline`. Used by the conditional `lore-trace` stage and by
+upstream-adviser's existing-tracking check on kernel targets. You host it
+yourself (Streamable HTTP, no auth); register its endpoint as
+`kernel-lore`:
+```bash
+claude mcp add --transport http kernel-lore http://<host>:<port>/mcp
+```
+Every tool is read-only, but the grants are still enumerated; the
+LLM-sampling tools (`lore_summarize_thread`, `lore_classify_patch`,
+`lore_explain_review_status`) are left out because they return a model's
+paraphrase rather than the mail. Without it, lore-trace is skipped and
+upstream kernel questions stay with github-trace / doc-search or become
+gaps.
+
+### openshift — read-only live cluster diagnostics (cluster-diag)
+[openshift-mcp-server](https://github.com/openshift/openshift-mcp-server),
+used by `cluster-diag` for events, pod and node logs, kubelet stats,
+non-secret resources, Alertmanager alerts/silences and Prometheus
+queries. Run it with `--read-only` and register it as `openshift-mcp`
+(or `openshift-mcp-server`). It talks to whatever cluster its kubeconfig
+selects, so the lead names that context and API server on the pipeline's
+`Live read` line, records it as `cluster_context` in `case.yaml`
+(`caselint.py` fails a `cluster` track without it), and cluster-diag
+verifies the API server before its first real query. That step-2
+approval is the gate; `review-queue/APPROVE_<id>.md` stays reserved for
+lab-verify. Three layers keep it read-only: only the enumerated read
+tools are granted (`validate.py` fails any other grant on this server,
+and `configuration_view` — which dumps the kubeconfig — on any server),
+and `hooks/mcp-boundary.py` denies `configuration_view`, Secret/OAuth-token
+reads, and the mutating tools (`pods_exec`, `resources_create_or_update`,
+`nodes_debug_exec`, `vm_lifecycle`, silence writes, …) at call time.
 
 ### drgn — vmcore static analysis
 Public OSS: <https://github.com/walac/drgn-mcp>, an MCP wrapper around
@@ -629,6 +680,17 @@ Only the enumerated registry tools are granted. Enabling the server's
 enterprise tools with a Terraform token adds `create_run` / `apply_run`,
 which apply real infrastructure — JANUS never grants
 `mcp__terraform__*` as a wildcard for exactly that reason.
+
+### opentofu — OpenTofu registry lookup for IaC authoring
+The [OpenTofu MCP server](https://github.com/opentofu/opentofu-mcp-server)
+— the OpenTofu counterpart of `terraform` above, read-only by
+construction (registry search, provider/module details and versions,
+resource and data-source docs). iac-author works with `terraform`,
+`opentofu`, or both, and records which CLI (`terraform` / `tofu`) the
+lab's code is pinned for:
+```bash
+claude mcp add opentofu -t streamable-http https://mcp.opentofu.org/mcp
+```
 
 ### ansible — scaffolding, lint, and best practices for IaC authoring
 The [ansible-dev-tools](https://github.com/ansible/ansible-dev-tools) MCP
