@@ -1051,11 +1051,99 @@ def test_anchors():
 
 
 def test_prosecheck():
-    """prosecheck shells out to claude (Sonnet) then textlint, neither of
-    which CI has. Every assertion must hold with both backends absent —
-    that is itself the property under test: the check degrades to a notice
-    rather than failing an English case or an offline box."""
+    """The four core rules are pure Python and must give a real verdict
+    here, in CI, with no claude CLI and no textlint. textlint is an
+    optional secondary backend: absent it is silent, broken it warns,
+    and either way the core rules have already run."""
     prose = load("prosecheck")
+    rules = prose.load_config()
+    check(
+        rules["sentence_max"] == 120 and rules["ten_max"] == 3
+        and rules["prefer_body"] == "である" and rules["prefer_list"] == "である",
+        "core-rule limits and preferred style are read from textlintrc.json",
+    )
+    check(
+        prose.load_config(Path("/nonexistent/textlintrc.json")) == prose.DEFAULTS,
+        "a missing textlintrc.json falls back to the shipped defaults",
+    )
+
+    def flagged(text, rule):
+        return [p for p in prose.check_text(text) if f"/{rule}]" in p]
+
+    # Each rule fires on prose ...
+    mixed = flagged("本文である。設定を確認します。\n", "no-mix-dearu-desumasu")
+    check(
+        len(mixed) == 1 and mixed[0].startswith("synthesis.md:1:")
+        and "Total: である : 1 ですます: 1" in mixed[0],
+        "mixed である/ですます flags the non-preferred sentence with totals",
+    )
+    check(
+        not flagged("本文である。確認した。問題はない。\n", "no-mix-dearu-desumasu"),
+        "a consistently である report is not flagged",
+    )
+    check(
+        len(flagged("- 箇条書きである\n- 箇条書きです\n", "no-mix-dearu-desumasu")) == 1,
+        "list items are checked against preferInList",
+    )
+    long_line = "あ" * 121 + "。\n"
+    check(
+        len(flagged(long_line, "sentence-length")) == 1
+        and not flagged("あ" * 119 + "。\n", "sentence-length"),
+        "a sentence over 120 characters is flagged, one at 120 is not",
+    )
+    check(
+        len(flagged("あ" * 70 + "\n" + "い" * 70 + "。\n", "sentence-length")) == 1,
+        "a sentence wrapped across lines is measured whole",
+    )
+    check(
+        len(flagged("これは、あれで、それで、どれで、問題である。\n", "max-ten")) == 1
+        and not flagged("これは、あれで、それで、問題である。\n", "max-ten"),
+        "4 読点 in one sentence is flagged, 3 is not",
+    )
+    check(
+        not flagged("これは、あれである。それで、どれで、問題である。\n", "max-ten"),
+        "読点 are counted per sentence, not per line",
+    )
+    kana = flagged("半角ｶﾀｶﾅは禁止である。\n", "no-hankaku-kana")
+    check(
+        len(kana) == 1 and kana[0].startswith("synthesis.md:1:3 ") and "ｶﾀｶﾅ" in kana[0],
+        "half-width katakana is flagged at its line and column",
+    )
+    check(
+        not flagged("全角カタカナである。\n", "no-hankaku-kana"),
+        "full-width katakana is not flagged",
+    )
+    check(
+        not flagged("「引用。中です」と書いてある。\n", "no-mix-dearu-desumasu"),
+        "a terminator inside 「」 does not split the sentence",
+    )
+
+    # ... and never on what is not prose.
+    bad = "ﾊﾝｶｸ、a、b、c、dです。" + "あ" * 130 + "。"
+    immune = {
+        "a blockquote": f"本文である。\n\n> {bad}\n続きの引用です。\n",
+        "a fenced code block": f"本文である。\n\n```\n{bad}\n```\n",
+        "a tilde fence": f"本文である。\n\n~~~text\n{bad}\n~~~\n",
+        "an indented code block": f"本文である。\n\n    {bad}\n",
+        "a table": f"本文である。\n\n| a | b |\n|---|---|\n| {bad} | x |\n",
+        "an ATX heading": f"# {bad}\n\n本文である。\n",
+        "a setext heading": f"{bad}\n======\n\n本文である。\n",
+        "an HTML comment": f"本文である。\n\n<!-- {bad} -->\n",
+    }
+    for label, text in immune.items():
+        check(prose.check_text(text) == [], f"{label} is never flagged")
+    check(
+        prose.check_text("`ｶﾅ、、、、です。` は除外である。\n") == [],
+        "inline code is never flagged (katakana, 読点, 。, style ending)",
+    )
+    check(
+        prose.check_text("[リンクです](https://example.com/ｱ)の後である。\n") == [],
+        "a link keeps its text and drops its URL",
+    )
+    check(
+        len(flagged("`" + "x" * 115 + "` を実行する。\n", "sentence-length")) == 1,
+        "inline code still counts toward sentence length",
+    )
 
     with tempfile.TemporaryDirectory() as td:
         case = Path(td) / "cases" / "2026-01-01-prose"
@@ -1083,20 +1171,36 @@ def test_prosecheck():
             "report_language is case-insensitive and quote-tolerant",
         )
 
-        # With both backends absent (CI) this notices; with either installed
-        # the report above is clean. Either way it must not FAIL.
-        problems, _, notices = prose.run(case)
-        check(not problems, "a clean/uncheckable Japanese report does not FAIL")
-        if prose.sonnet_command() is None and prose.textlint_command() is None:
+        # Pin textlint absent: the core verdict must stand on its own,
+        # with no notice — that is the whole point of the stdlib rules.
+        original_textlint = prose.textlint_command
+        prose.textlint_command = lambda: None
+        try:
+            problems, warnings, notices = prose.run(case)
             check(
-                any("skipped" in n for n in notices),
-                "both backends absent degrades to an actionable notice",
+                not problems and not warnings and not notices,
+                "a clean Japanese report passes with no textlint and no notice",
             )
+            report.write_text("# report\n\n本文である。確認します。\n", encoding="utf-8")
+            problems, _, notices = prose.run(case)
+            check(
+                len(problems) == 1 and not notices
+                and "no-mix-dearu-desumasu" in problems[0],
+                "a dirty Japanese report FAILs offline, without any backend",
+            )
+            report.write_text("# report\n\n本文である。\n", encoding="utf-8")
+        finally:
+            prose.textlint_command = original_textlint
 
-        # The polarity hint: textlint reports each sentence in the
-        # non-preferred style separately, so a report written wholly in the
-        # wrong style looks like a mixed one. The totals are what tell them
-        # apart, and the hint must fire on exactly that shape and no other.
+        # The polarity hint: each sentence in the non-preferred style is
+        # its own violation, so a report written wholly in the wrong style
+        # looks like a mixed one. The totals tell them apart, and the hint
+        # must fire on exactly that shape and no other.
+        hint = prose.style_polarity_hint(prose.check_text("本文です。これもです。\n"))
+        check(
+            hint is not None and "ですます調" in hint and "2 of these" in hint,
+            "the core checker's own output triggers the polarity hint",
+        )
         wrong_polarity = (
             'synthesis.md:34:252 [ja-technical-writing/no-mix-dearu-desumasu] '
             '本文: "である"調 でなければなりません => "ですます"調 の箇所が'
@@ -1134,12 +1238,10 @@ def test_prosecheck():
             "non-style failures and an empty list produce no hint",
         )
 
-        # Regression: bad textlint commands must fail open to a notice.
-        # Pin Sonnet to None so the textlint fallback path is exercised
-        # regardless of whether claude is installed in this environment.
-        original_sonnet = prose.sonnet_command
-        original_textlint = prose.textlint_command
-        prose.sonnet_command = lambda: None
+        # A broken textlint is a warning, never a skip: the core rules
+        # already ran, so the verdict stands and nothing reads as a pass
+        # that was not checked.
+        report.write_text("# report\n\n本文である。確認します。\n", encoding="utf-8")
         try:
             for label, cmd in (
                 ("a non-zero exit with no output", ["false"]),
@@ -1149,18 +1251,16 @@ def test_prosecheck():
                 prose.textlint_command = lambda cmd=cmd: cmd
                 problems, warnings, notices = prose.run(case)
                 check(
-                    not problems and not warnings and len(notices) == 1,
-                    f"{label} is a notice, never a silent pass",
+                    len(problems) == 1 and len(warnings) == 1 and not notices,
+                    f"textlint as {label} warns while the core rules still FAIL",
                 )
                 check(
-                    "skipped" in notices[0],
-                    f"{label} says the check was skipped",
+                    "core rules only" in warnings[0],
+                    f"textlint as {label} says only the core rules ran",
                 )
         finally:
-            prose.sonnet_command = original_sonnet
             prose.textlint_command = original_textlint
 
-        (case / "case.yaml").write_text("id: prose\nreport_language: ja\n")
         report.unlink()
         _, _, notices = prose.run(case)
         check(
@@ -1168,23 +1268,11 @@ def test_prosecheck():
             "a case with no report yet is a notice, not a FAIL",
         )
 
-    # parse_sonnet_results unit tests
     check(
-        prose.parse_sonnet_results("OK") == ([], []),
-        "Sonnet 'OK' output is no problems",
-    )
-    check(
-        prose.parse_sonnet_results("") == ([], []),
-        "Sonnet empty output is no problems",
-    )
-    p, w = prose.parse_sonnet_results(
-        "synthesis.md:5:0 [no-mix-dearu-desumasu] ですます/である混在\n"
-        "synthesis.md:12:0 [sentence-length] 100文字超"
-    )
-    check(len(p) == 2 and len(w) == 0, "Sonnet violations become problems, not warnings")
-    check(
-        "no-mix-dearu-desumasu" in p[0] and "sentence-length" in p[1],
-        "Sonnet rule ids are preserved",
+        prose.is_core("r.md:1:1 [ja-technical-writing/sentence-length] x")
+        and prose.is_core("r.md:1:1 [max-ten] x")
+        and not prose.is_core("r.md:1:1 [ja-technical-writing/no-doubled-joshi] x"),
+        "textlint findings on the core rules are recognised as duplicates",
     )
 
     # parse_results (textlint JSON) unit tests — unchanged behaviour

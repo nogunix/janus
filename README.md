@@ -219,7 +219,7 @@ see [Server names matter](#server-names-matter).
 
 | Tool | Purpose |
 |------|---------|
-| [textlint](https://github.com/textlint/textlint) + [ja-technical-writing](https://github.com/textlint-ja/textlint-rule-preset-ja-technical-writing) | Japanese report prose check (gate C2/prose) — fallback when the claude CLI is unavailable |
+| [textlint](https://github.com/textlint/textlint) + [ja-technical-writing](https://github.com/textlint-ja/textlint-rule-preset-ja-technical-writing) | Japanese report prose check (gate C2/prose) — optional extra rules on top of prosecheck's built-in stdlib checks |
 | [ax](https://github.com/yusukebe/ax) | Token-aware web fetching |
 | [mdq](https://github.com/yshavit/mdq) | Markdown querying (jq for Markdown) |
 
@@ -286,9 +286,10 @@ adding `.agents/plugins.json` (`{"entries": [{"path": "plugins"}]}`).
 1. **Sync subagent tool definitions** — `plugins/janus/agents/*.md` use Claude
    Code tool names (`Read`, `Write`, `Edit`, `Bash`, `SendMessage`), which
    Antigravity's component registry rejects on direct subagent launch, and
-   light stages pin the Claude alias `model: sonnet`. Generate
+   stages declare the Claude aliases `model: sonnet` / `model: inherit`. Generate
    workspace-local overrides under `.agents/agents/` (gitignored, tools
-   mapped and `model:` set to `inherit`) before running a case:
+   mapped and `model:` set to `pro` for heavy stages, `inherit` for light
+   ones) before running a case:
 
    ```bash
    python3 scripts/sync-agy-agents.py
@@ -347,8 +348,8 @@ plugins/janus/
   skills/janus/scripts/quotecheck.py # verbatim-quote fidelity check (backs gate C2/quote)
   skills/janus/scripts/versioncheck.py # version-provenance check (backs gate C2/version)
   skills/janus/scripts/linkcheck.py  # evidence links resolve to a real file/anchor (backs C1/link)
-  skills/janus/scripts/prosecheck.py # ja report prose via claude CLI / textlint (backs gate C2/prose)
-  skills/janus/scripts/textlintrc.json # ja-technical-writing config for the above
+  skills/janus/scripts/prosecheck.py # ja report prose, stdlib core rules + optional textlint (gate C2/prose)
+  skills/janus/scripts/textlintrc.json # rule limits / preferred style for the above
   skills/janus/scripts/anchors.py    # findings heading → GitHub slug map (evidence links)
   skills/deck/                       # layer over Anthropic's pptx skill (required): JP fonts, diagrams, PDF/QA
   skills/gslides/                    # report → Google Slides via the gws CLI
@@ -678,14 +679,14 @@ output.
 brew install mdq
 ```
 
-### textlint (Japanese reports only, optional fallback)
+### textlint (Japanese reports only, optional)
 
 Not an MCP server, and not required. For `report_language: ja` cases
-`scripts/prosecheck.py` checks prose through the claude CLI (Sonnet)
-first, which every JANUS session already has; textlint is the fallback
-for installs without the CLI or when that call fails. With neither, the
-check degrades to a notice. Install textlint if you run prose checks
-where the claude CLI is not available:
+`scripts/prosecheck.py` runs its four core rules in pure Python on every
+install — no CLI, no network. When a `textlint` binary is on PATH it
+also runs, adding the rest of the ja-technical-writing preset (doubled
+助詞, spacing, …); its findings on the four core rules are dropped as
+duplicates. Install it if you want those extra rules:
 
 ```bash
 npm install -g textlint \
@@ -696,8 +697,8 @@ npm install -g textlint \
 The config ships with the plugin at
 `skills/janus/scripts/textlintrc.json` and is passed explicitly with
 `-c`, so it never collides with a `.textlintrc` of your own. `prosecheck.py`
-itself stays stdlib-only, CI needs no npm install, and `npx` is invoked
-with `--no-install` so nothing is ever downloaded mid-investigation.
+itself stays stdlib-only, CI needs no npm install, and `npx` is never
+invoked, so nothing is ever downloaded mid-investigation.
 
 ## Working method (model-agnostic quality)
 
@@ -969,35 +970,37 @@ whether the report is *true*; none ask whether it is *readable*. For a
 [ja-technical-writing](https://github.com/textlint-ja/textlint-rule-preset-ja-technical-writing)
 rules configured in `textlintrc.json` — である/ですます mixing, sentences
 over 120 characters, 4+ 読点, half-width katakana — and backs gate
-C2/prose. The primary backend is the claude CLI (Sonnet), prompted with
-those same limits; [textlint](https://github.com/textlint/textlint) is
-the fallback. Sonnet sees only the first 30,000 characters, and a longer
-report gets a warning naming the unchecked rest rather than a silent OK:
+C2/prose. All four are implemented in pure Python, deterministic and
+offline, reading their limits and the preferred style from
+`textlintrc.json`; [textlint](https://github.com/textlint/textlint),
+when installed, adds the rest of the preset as an optional secondary
+backend:
 
 ```
 $ python3 scripts/prosecheck.py cases/<id>
-FAIL: report.md:7:47 [ja-technical-writing/no-mix-dearu-desumasu] "である"調 であるべき箇所に "ですます"調
-FAIL: report.md:11:3 [ja-technical-writing/no-hankaku-kana] Disallow to use 半角カタカナ: "ｶﾀﾅ"
+FAIL: synthesis.md:7:47 [ja-technical-writing/no-mix-dearu-desumasu] 本文: "である"調 expected, found "ですます"調: "を確認します" Total: である : 31 ですます: 1
+FAIL: synthesis.md:11:3 [ja-technical-writing/no-hankaku-kana] half-width katakana "ｶﾀﾅ" — use full-width
 ```
 
 Two boundaries make it safe. **It never rewrites** — no `--fix`, because
 that would mutate prose `chain.py` has sealed and `quotecheck.py`
 cross-checks, and would break the rule that the lead never patches the
-report itself; violations go back to synthesize like any other gate.
+report itself; violations go back to localize, which wrote the
+Japanese, without re-running synthesize.
 And **`ja-no-weak-phrase` is switched off on purpose**: it flags hedging,
 but in JANUS a LOW-confidence hypothesis is *supposed* to read as
 uncertain. Forcing assertive prose would make the report overclaim —
 precisely what the Confidence/Basis labels exist to prevent.
 
-This is the only check that shells out to a non-stdlib tool, so it fails
-open in every direction — English case, neither the claude CLI nor
-textlint usable, preset missing, no report yet — with a notice and exit 0. **A notice means *not
-checked*, never *passed***; the script refuses to print OK for a run that
-did not happen. Quoted evidence, code blocks, tables and headings are
-excluded from linting (`textlint-filter-rule-node-types`), though note
-that the preset's own rules already skip those node types — the filter is
-a backstop for rules added later, such as `prh` for terminology, which do
-match inside blockquotes.
+The core rules always run, so the only notices are "not applicable" —
+English case, no case.yaml, no report yet — each with exit 0. **A notice
+means *not checked*, never *passed***. textlint absent is silent;
+textlint installed but broken is a warning, and the core verdict stands
+either way. Quoted evidence (blockquotes), fenced and indented code,
+inline code, tables and headings are never checked by the core rules;
+for textlint the same node types are excluded via
+`textlint-filter-rule-node-types`, a backstop for rules added later,
+such as `prh` for terminology, which do match inside blockquotes.
 
 **One call at handoff — `scripts/gates.py`.** The lead runs all eight
 through a runner that prints one status per check (PASS / WARN / NOTICE
@@ -1028,11 +1031,10 @@ Every check and the lock hook have offline self-tests
 detection, lock/deny/unlock, quote-mutation detection, the
 gated-vs-dead URL split, version-provenance drift, evidence-link
 resolution, case.yaml vocabulary, report-metadata recomputation and the
-hypothesis rank rule, and prosecheck's
-fail-open paths (including the regression that once printed OK when
-textlint was absent); `.github/workflows/ci.yml` runs them with
-`validate.py` on every push and PR — no npm install needed, because the
-prose check degrades to a notice there.
+hypothesis rank rule, and prosecheck's four core rules and their
+immunity for quotes, code, tables and headings;
+`.github/workflows/ci.yml` runs them with `validate.py` on every push
+and PR — no npm install needed, because the prose rules are stdlib.
 
 ## Safety
 
