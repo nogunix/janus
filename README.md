@@ -345,7 +345,7 @@ plugins/janus/
   .claude-plugin/plugin.json         # plugin manifest
   rules/AGENTS.md                    # Antigravity Orchestrator (Argon) & hybrid model rules
   skills/janus/SKILL.md              # /janus — pipeline driver
-  skills/janus/references/           # SKILL.md / doc-search detail, read on demand
+  skills/janus/references/           # SKILL.md detail, stage playbooks, report templates (on demand)
   skills/janus/scripts/pipeline.py   # lead's mechanical steps: init, brief, status, freeze, handoff + stage budget
   skills/janus/scripts/agy_pipeline_workflow.py # Antigravity run_workflow template for Phase 2
   skills/janus/scripts/gates.py      # runs the eight step-7 checks, prints only non-passes
@@ -364,10 +364,10 @@ plugins/janus/
   skills/deck/                       # layer over Anthropic's pptx skill (required): JP fonts, diagrams, PDF/QA
   skills/gslides/                    # report → Google Slides via the gws CLI
   skills/md2pdf/                     # Markdown → PDF (pandoc + weasyprint, CJK)
-  skills/okp-doc-search/             # okp-mcp research know-how (queries, doc_id rules)
+  skills/okp-doc-search/             # okp-mcp research entry point (→ janus/references/playbook-okp.md)
   skills/ocp-triage-heuristics/      # experiential OCP live-cluster triage reference
   hooks/                             # secret-safety + evidence-lock/-shell/-drift + findings-truncation (PreToolUse denies) + evidence-chain (PostToolUse auto-seal)
-  agents/                            # 13 agents (patterns inlined into each)
+  agents/                            # 13 agents (patterns inlined; tool playbooks in skills/janus/references/)
     doc-search  source-trace  github-trace  jira-trace  lore-trace
     cluster-diag  crash-analyze  iac-author  lab-verify  synthesize
     localize  self-improver  upstream-adviser

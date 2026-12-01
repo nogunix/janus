@@ -2218,6 +2218,14 @@ def test_pipeline():
               "pipeline brief: the Stage contract is copied verbatim")
         check(str(pl.REFERENCES / "doc-search-aws.md") in brief and "doc-search-azure" not in brief,
               "pipeline brief: a ROSA case gets the AWS platform reference only")
+        check(all(str(pl.REFERENCES / f) in brief
+                  for f in ("playbook-okp.md", "playbook-rh-security.md"))
+              and "playbook-casket" not in brief,
+              "pipeline brief: doc-search gets its own tool playbooks, not another stage's")
+        check(all((pl.REFERENCES / f).is_file()
+                  for refs in pl.STAGE_PLAYBOOKS.values() for f, _ in refs)
+              and all((pl.REFERENCES / f"report-template-{m}.md").is_file() for m in pl.REPORT_MODES),
+              "pipeline: every playbook and report template a brief can name exists")
         rc, out = run("brief", case, "synthesize")
         check(rc == 1 and "freeze" in out, "pipeline brief: synthesize is refused before freeze")
 
@@ -2232,7 +2240,10 @@ def test_pipeline():
               "pipeline freeze: refuses while an active stage has no findings file")
 
         (case / "findings" / "doc-search.md").write_text(PIPE_FINDINGS.format(stage="doc-search", cid="P1"))
-        run("brief", case, "source-trace")
+        rc, out = run("brief", case, "source-trace")
+        check(rc == 0 and str(pl.REFERENCES / "playbook-casket.md") in out
+              and "playbook-okp" not in out,
+              "pipeline brief: source-trace gets the casket playbook")
         rc, _ = run("brief", case, "jira-trace", "--after", "source-trace")
         jira = [r for r in pl.runs(case) if r["stage"] == "jira-trace"]
         check(rc == 0 and jira and jira[0]["depth"] == 2 and jira[0]["after"] == "source-trace",
@@ -2267,6 +2278,15 @@ def test_pipeline():
         check(rc == 0 and str(case.resolve() / "audit" / "anchor-map.tsv") in out
               and "reportlint.py" in out and "Stage contract:" not in out,
               "pipeline brief: synthesize gets the anchor-map path and its own checks")
+        check(str(pl.REFERENCES / "report-template-theme.md") in out
+              and "report-template-artifact" not in out
+              and str(pl.REFERENCES / "report-revision.md") in out,
+              "pipeline brief: synthesize gets only the report template matching mode: theme")
+        art = pl.render_brief(case, {"mode": "artifact"},
+                              {"stage": "synthesize", "output": "results/synthesis.md", "depth": 1})
+        check(str(pl.REFERENCES / "report-template-artifact.md") in art
+              and "report-template-theme" not in art,
+              "pipeline brief: an artifact case's synthesize gets only the artifact template")
         check(not chain.verify(case)[0], "pipeline brief: a post-freeze brief does not fight the chain")
 
         rc, out = run("handoff", case, "--status", "done")
@@ -2343,6 +2363,71 @@ def test_pipeline():
               "agy workflow: fan-out -> status -> freeze -> synthesize -> gates")
 
 
+def test_validate_progressive_disclosure():
+    import contextlib, io, shutil
+
+    val = load("validate", Path(__file__).resolve().parent)
+
+    def run_check(fn, plugin_copy):
+        orig_root = val.REPO_ROOT
+        val.REPO_ROOT = plugin_copy.parent.parent
+        val.errors.clear()
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                fn(plugin_copy)
+            return list(val.errors)
+        finally:
+            val.REPO_ROOT = orig_root
+            val.errors.clear()
+
+    with tempfile.TemporaryDirectory() as td:
+        pdir = Path(td) / "plugins" / "janus"
+        shutil.copytree(PLUGIN, pdir)
+
+        check(not run_check(val.validate_skill_references, pdir),
+              "validate_skill_references: clean repo copy passes")
+        check(not run_check(val.validate_report_templates, pdir),
+              "validate_report_templates: clean repo copy passes")
+        check(not run_check(val.validate_okp_doc_id_sync, pdir),
+              "validate_okp_doc_id_sync: clean repo copy passes")
+
+        # 1. Orphan reference file is rejected
+        orphan = pdir / "skills" / "janus" / "references" / "orphan-test.md"
+        orphan.write_text("# orphan\n")
+        errs = run_check(val.validate_skill_references, pdir)
+        check(any("orphan-test.md" in e for e in errs),
+              "validate_skill_references: unreferenced file fails")
+        orphan.unlink()
+
+        # 2. Broken reference from an agent prompt is rejected
+        ds = pdir / "agents" / "doc-search.md"
+        orig_ds = ds.read_text()
+        ds.write_text(orig_ds + "\nRead `references/missing-playbook.md`.\n")
+        errs = run_check(val.validate_skill_references, pdir)
+        check(any("missing-playbook.md" in e for e in errs),
+              "validate_skill_references: missing agent reference fails")
+        ds.write_text(orig_ds)
+
+        # 3. Misplaced Execution Metadata metric row (moved to another table) fails
+        tpl = pdir / "skills" / "janus" / "references" / "report-template-artifact.md"
+        orig_tpl = tpl.read_text()
+        moved = orig_tpl.replace("| Gaps |", "| Other |", 1).replace(
+            "## Stages Used\n", "## Stages Used\n| Gaps | 0 |\n", 1
+        )
+        tpl.write_text(moved)
+        errs = run_check(val.validate_report_templates, pdir)
+        check(any("Execution Metadata row 'gaps'" in e for e in errs),
+              "validate_report_templates: metric moved outside Execution Metadata fails")
+        tpl.write_text(orig_tpl)
+
+        # 4. Duplicate okp doc_id format outside playbook-okp.md fails
+        ds.write_text(orig_ds + "\nCopy: `/errata/{RHSA-YYYY:NNNNN}/`\n")
+        errs = run_check(val.validate_okp_doc_id_sync, pdir)
+        check(any("/errata/{RHSA-YYYY:NNNNN}/" in e for e in errs),
+              "validate_okp_doc_id_sync: duplicated doc_id format outside playbook fails")
+        ds.write_text(orig_ds)
+
+
 def main():
     test_chain()
     test_lock()
@@ -2368,6 +2453,7 @@ def main():
     test_gslides()
     test_jpfont()
     test_pipeline()
+    test_validate_progressive_disclosure()
     if failures:
         print(f"{len(failures)} self-test(s) failed")
         return 1

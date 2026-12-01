@@ -23,9 +23,13 @@ init     writes cases/<id>/case.yaml (+ artifacts/ audit/ findings/
 brief    renders a stage brief deterministically and writes a copy to
          cases/<id>/audit/briefs/<output-stem>.md. Investigation stages get
          the Stage contract copied verbatim out of SKILL.md with `<id>`,
-         `<stage>` and `<skill-dir>` resolved; doc-search gets the absolute
-         path of references/doc-search-{azure,aws}.md when the case touches
-         that platform; synthesize and localize get the path of
+         `<stage>` and `<skill-dir>` resolved; doc-search and source-trace
+         get the absolute paths of their tool playbooks
+         (references/playbook-*.md), and doc-search also of
+         references/doc-search-{azure,aws}.md when the case touches that
+         platform; synthesize gets the report template matching the case's
+         `mode:` (references/report-template-<mode>.md) and the revision
+         procedure; synthesize and localize get the path of
          audit/anchor-map.tsv. Each new investigation run is charged
          against the case's budget (`max_stage_runs`, default 8) and its
          follow-up depth (`max_depth`, default 3); a run over budget is
@@ -105,6 +109,17 @@ PLATFORMS = {
         "ROSA/AWS",
     ),
 }
+# Tool playbooks a stage reads before its first call to those tools
+# (progressive disclosure: the mechanics live in references/, the agent
+# keeps an index). (file, what it covers).
+STAGE_PLAYBOOKS = {
+    "doc-search": (
+        ("playbook-okp.md", "okp-mcp"),
+        ("playbook-rh-security.md", "rh-security-mcp / rh-api-mcp / rh-docs"),
+    ),
+    "source-trace": (("playbook-casket.md", "casket-mcp"),),
+}
+REPORT_MODES = ("artifact", "theme")
 
 
 def _load(name):
@@ -484,6 +499,11 @@ def render_brief(case_dir, case, meta, appends=(), platform_override=None):
             f"F{_next_block(case_dir, parent)} (never reuse a number from {parent}.md "
             "or its earlier supplements — `findings.py lint` FAILs it)."
         )
+    for ref, covers in STAGE_PLAYBOOKS.get(stage, ()):
+        lines.append(
+            f"- Playbook ({covers}): read `{REFERENCES / ref}` before the first call "
+            "to those tools."
+        )
     if stage == "doc-search":
         chosen = platform_override if platform_override is not None else platforms(case)
         for name in chosen:
@@ -502,6 +522,18 @@ def render_brief(case_dir, case, meta, appends=(), platform_override=None):
             "file-path-only link."
         )
         if stage == "synthesize":
+            mode = str(case.get("mode", "")).strip().lower()
+            if mode in REPORT_MODES:
+                lines.append(
+                    f"- Report template (`mode: {mode}`): read "
+                    f"`{REFERENCES / f'report-template-{mode}.md'}` before writing — "
+                    "only this one; the other mode's template does not apply."
+                )
+            lines.append(
+                f"- Send-back: if the Lead additions name gate sub-codes, this is a "
+                f"revision — read `{REFERENCES / 'report-revision.md'}` before touching "
+                "the report."
+            )
             lines.append(
                 f"- Write the report **in English** to `{rel_case}/{output}`"
                 + (" (localize translates it to `results/synthesis.md`)." if output.endswith("-en.md") else ".")

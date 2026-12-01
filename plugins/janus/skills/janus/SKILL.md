@@ -132,7 +132,7 @@ Then check each composed stage's required MCP server (`claude mcp list` or `agy 
 - `iac-author` → `terraform` / `opentofu` and/or `ansible` (runs with either connected, recording the missing half as a gap; drop only when neither is connected)
 - `lab-verify` → `linux`
 
-Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never briefed, never launched to fail at runtime.
+Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never launched to fail at runtime.
 
 ### 2. Present the pipeline to the human
 
@@ -158,7 +158,7 @@ Launch the approved static stages (and `cluster-diag`) simultaneously as backgro
 python3 <skill-dir>/scripts/pipeline.py brief cases/<id> <stage> [--append <file> ...]
 ```
 
-`brief` copies itself to `audit/briefs/` and fills in the output contract (`findings/<stage>.md`, then `SendMessage` / `send_message`; on failure `status: partial|failed`, then notify), the stage contract below with `<id>`/`<stage>`/`<skill-dir>` resolved, and for `doc-search` the absolute path of `references/doc-search-azure.md` (ARO/Azure) or `references/doc-search-aws.md` (ROSA/AWS, GPU lab) when `case.yaml` names that platform. The lead adds with `--append` (copied verbatim, never by path) relevant `janus-lessons` entries and, for OpenShift symptoms, `ocp-triage-heuristics` sections with 🔍/⚠️ tags kept (⚠️ is report-only).
+`brief` copies itself to `audit/briefs/` and fills in the output contract (`findings/<stage>.md`, then `SendMessage` / `send_message`; on failure `status: partial|failed`, then notify), the stage contract below with `<id>`/`<stage>`/`<skill-dir>` resolved, absolute paths of the stage's playbooks, plus `references/doc-search-azure.md` / `-aws.md` per platform `case.yaml` names. The lead adds with `--append` (copied verbatim, never by path) relevant `janus-lessons` entries and, for OpenShift symptoms, `ocp-triage-heuristics` sections with 🔍/⚠️ tags kept (⚠️ is report-only).
 
 **The stage contract** (`brief` reads it from this file — edit it only here):
 
@@ -234,7 +234,7 @@ python3 <skill-dir>/scripts/pipeline.py freeze cases/<id>
 python3 <skill-dir>/scripts/pipeline.py brief cases/<id> synthesize
 ```
 
-`freeze` runs `findings.py lint` and `chain.py verify`, writes `anchors.py` output to `audit/anchor-map.tsv`, then `chain.py seal` and `lock` — nothing is sealed or locked if a step fails. The brief names `audit/anchor-map.tsv` (never pasted) and the `reportlint.py` / `linkcheck.py` / `quotecheck.py` runs `synthesize` does on its own report. **Synthesize always writes in English**: `results/synthesis.md` for `en`; `results/synthesis-en.md` for `ja`, then step 6a. A send-back revision re-runs `brief … synthesize` (a relaunch, not charged).
+`freeze` runs `findings.py lint` and `chain.py verify`, writes `anchors.py` output to `audit/anchor-map.tsv`, then `chain.py seal` and `lock` — nothing is sealed or locked if a step fails. The brief names `audit/anchor-map.tsv` (never pasted), the `mode:` report template, and the `reportlint.py` / `linkcheck.py` / `quotecheck.py` runs `synthesize` does on its own report. **Synthesize always writes in English**: `results/synthesis.md` for `en`; `results/synthesis-en.md` for `ja`, then step 6a. A send-back revision re-runs `brief … synthesize` (a relaunch, not charged).
 
 ### 6a. Launch localize (only when `report_language` ≠ `en`)
 
