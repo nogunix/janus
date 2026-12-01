@@ -59,15 +59,6 @@ connects, it does not process.
 | **self-improver** | 10 accumulated verdict.md files, or weekly | Metrics computation, improvement proposals | inherit |
 | **upstream-adviser** | After a high-confidence report, or periodic | Drafts upstream contribution proposals | inherit |
 
-## What the lead does directly (shell functions)
-
-- Intake, case creation (`case.yaml`), and pipeline composition
-- Presenting the pipeline and obtaining approval
-- Fanning stages out and fanning them in
-- Quality checks and handoff
-- Triggering improvement proposals (self-improver) and upstream contributions (upstream-adviser)
-- Editing the team definition
-
 ## Case directory
 
 ```
@@ -92,6 +83,7 @@ Optional fields:
 - `version_scope` — product version(s) in scope, grouped by product (e.g. `OCP: ["4.20"]`, `RHEL: ["9.6"]`). A scope entry matches its own z-streams (`4.16` covers `4.16.55`); `versioncheck.py` uses it to flag off-scope drift.
 - `related_cases` — ids of earlier cases this one continues. A `done` case is never reopened for a new objective: new scope gets a new case naming the old one here. Lab work the lead runs itself still writes a `findings/<stage>.md` that passes `findings.py lint`.
 - `report_language` — `en` (default) or `ja`. Headings, table headers and the label vocabulary stay English in both modes (gate C2/section and mechanical checks read them by name). `ja` composes `localize` and enables `prosecheck.py`.
+- `max_stage_runs` (default `8`), `max_depth` (default `3`) — the step-5 loop budget: investigation stage runs, and follow-up hops deep (`crash-analyze → source-trace → jira-trace` is depth 3). `caselint.py` FAILs a non-positive-integer; `pipeline.py brief` enforces both.
 
 ---
 
@@ -116,17 +108,17 @@ The `tracks` field in `case.yaml` determines which stages run:
 
 ## Shell rules (how the lead operates)
 
+Mechanical steps run through `scripts/pipeline.py`; the lead keeps the judgment calls. A refusal prints `REFUSED: <what to do instead>`, exit 1 — then read `references/pipeline-cli.md` (flags, exit codes, budget accounting).
+
 ### 1. Intake: read/derive the case and decide the composition
 
-Read (or create) `case.yaml` (`mode = artifact` includes `crash-analyze`; `theme` does not unless `debug` is in `tracks`). After intake, change `case.yaml` only with tracked file-edit tools (`Edit` / `edit_file`) — never `sed -i` or shell redirects, which trigger TAMPER in `chain.py`.
-
-Lint `case.yaml` before anything reads it:
+`mode = artifact` includes `crash-analyze`; `theme` does not unless `debug` is in `tracks`. `init` writes and seals `case.yaml`, runs `caselint.py`, and prints the composition (for an existing `case.yaml`, run `caselint.py cases/<id>`):
 
 ```bash
-python3 <skill-dir>/scripts/caselint.py cases/<id>
+python3 <skill-dir>/scripts/pipeline.py init <id> --mode theme --theme "<question>" --tracks documentation,source [--objective "<o>" ...]
 ```
 
-Fix every FAIL before composing (`report_language: jp` would compose `localize` on `≠ en` while skipping `prosecheck` on `== ja`).
+Fix every FAIL before composing (`report_language: jp` would compose `localize` on `≠ en` while skipping `prosecheck` on `== ja`). After intake, change `case.yaml` only with tracked file-edit tools (`Edit` / `edit_file`) — never `sed -i` or shell redirects, which trigger TAMPER in `chain.py`.
 
 Then check each composed stage's required MCP server (`claude mcp list` or `agy mcp list` showing `✔ Connected`):
 - `doc-search` → `okp-mcp` (+ optional `rh-docs`, `rh-security-mcp`, `rh-api-mcp`, `mslearn`, `aws-*`, `slack`)
@@ -137,7 +129,7 @@ Then check each composed stage's required MCP server (`claude mcp list` or `agy 
 - `iac-author` → `terraform` and/or `ansible` (runs with either connected, recording the missing half as a gap; drop only when neither is connected)
 - `lab-verify` → `linux`
 
-Server names must match the enumerated tool grants (see `references/mcp-dependencies.md` for optionality rules and accepted upstream alias names). A stage whose required server is not connected is **dropped from the composition and recorded as a gap**, never launched to fail at runtime.
+Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never briefed, never launched to fail at runtime.
 
 ### 2. Present the pipeline to the human
 
@@ -154,17 +146,15 @@ Once the human approves (or amends), go to step 3.
 
 ### 3. Fan out the static stages
 
-Launch the approved pipeline's static stages simultaneously as background subagents (`Agent` in Claude Code / `invoke_subagent` in Antigravity).
+Launch the approved static stages simultaneously as background subagents (`Agent` / `invoke_subagent`), each with the stdout of:
 
-Brief for each stage:
-- Case directory path: `cases/<id>/`
-- Output contract: write to `cases/<id>/findings/<stage>.md`, then notify (`SendMessage` / `send_message`)
-- On failure: write `status: partial` or `failed` in the YAML frontmatter and notify
-- Relevant `janus-lessons` entries copied in (never referenced by path)
-- For OpenShift-domain symptoms, relevant `ocp-triage-heuristics` sections copied in with 🔍/⚠️ tags preserved (⚠️ remediations are report-only, never executed)
-- `doc-search` only, by platform: an ARO/Azure case gets the absolute path of `references/doc-search-azure.md`; a ROSA/AWS case (or GPU/large-model lab) gets `references/doc-search-aws.md` — each with "Read this file before any call to that layer's tools".
+```bash
+python3 <skill-dir>/scripts/pipeline.py brief cases/<id> <stage> [--append <file> ...]
+```
 
-**Copy this stage contract verbatim into every stage brief**, with `<id>`, `<stage>`, and `<skill-dir>` (absolute path) replaced by real values (briefs are plain text, never shell-expanded):
+`brief` copies itself to `audit/briefs/` and fills in the output contract (`findings/<stage>.md`, then `SendMessage` / `send_message`; on failure `status: partial|failed`, then notify), the stage contract below with `<id>`/`<stage>`/`<skill-dir>` resolved, and for `doc-search` the absolute path of `references/doc-search-azure.md` (ARO/Azure) or `references/doc-search-aws.md` (ROSA/AWS, GPU lab) when `case.yaml` names that platform. The lead adds with `--append` (copied verbatim, never by path) relevant `janus-lessons` entries and, for OpenShift symptoms, `ocp-triage-heuristics` sections with 🔍/⚠️ tags kept (⚠️ is report-only).
+
+**The stage contract** (`brief` reads it from this file — edit it only here):
 
 ```
 Stage contract:
@@ -196,29 +186,26 @@ Stage contract:
 ### 4. Gate dynamic stages
 
 If the pipeline has a dynamic stage:
-1. Generate `review-queue/APPROVE_<id>.md` (on approval, mark its title `APPROVED <date>`; quoting `iac-author`'s "What this builds" table when `iac-author` is composed) and present it to the human.
-2. Approved → launch `lab-verify` (only after `cases/<id>/findings/iac-author.md` exists when `iac-author` is composed).
-3. Rejected → skip and pass to `synthesize` as a gap.
+1. Write `review-queue/APPROVE_<id>.md` (quoting `iac-author`'s "What this builds" table when composed; on approval, title it `APPROVED <date>`) and present it to the human.
+2. Approved → launch `lab-verify`, after `findings/iac-author.md` exists when `iac-author` is composed (`brief … lab-verify` refuses until both hold).
+3. Rejected → skip; pass to `synthesize` as a gap.
 
 If `iac-author` has `status: failed` or unresolved `TODO(iac-author)` markers, do not launch `lab-verify`. Route each marker by who can close it:
 - *Provider argument, module version, lint finding* → send back to `iac-author`.
-- *Cloud-service semantics* (what the service requires regardless of provider schema) → the lead closes it via a step-5a supplement or `doc-search` (never re-run `iac-author`, which has no cloud-doc tools).
-- *Live-cluster or real-credential question* → leave for `lab-verify` inside the approved window if the marker names the probe command.
+- *Cloud-service semantics* (required regardless of provider schema) → step-5a supplement or `doc-search` (never `iac-author`, which has no cloud-doc tools).
+- *Live-cluster or real-credential question* → `lab-verify` in the approved window, if the marker names the probe command.
 
 ### 5. Fan in (collect) — and gap-driven follow-up
 
-**The findings file on disk is the authoritative completion signal.** On every wake while stages are outstanding, check `ls cases/<id>/findings/*.md`. Once all composed stages have files on disk, run the digest instead of reading the full files — **even if some completion notification never arrived**; never sit waiting for a message about a stage whose file is already on disk.
+**The findings file on disk is the authoritative completion signal.** On every wake while stages are outstanding, run `pipeline.py status cases/<id>`: briefed stages vs `findings/`, never-launched stages (→ gaps), budget, and the `findings.py digest` — read that, not the full files. Exit `0` = all files on disk (**proceed even if a notification never arrived**), `3` = outstanding, `1` = `lint FAIL` (have that stage fix its file before step 6). A stage with no file, silent well past its expected duration, is failed: `freeze --failed <stage> --reason "<why>"` notes it in `audit/` and proceeds.
 
-- Expected file present → normal (whatever its status says)
-- No file and the stage has been silent well past its expected duration (no running task, no partial output) → treat as failed: record it in `cases/<id>/audit/` and proceed without it
+**Budgeted convergence loop.** From the digest, route gaps to follow-up stages, read their findings, and repeat until the first of:
+- **converged** — every primary objective has `VERIFIED` evidence (`status` lists VERIFIED findings; whether they answer the objectives is the lead's call): stop early;
+- **budget spent** — `max_stage_runs` investigation runs (default 8; every brief counts, relaunches do not);
+- **depth reached** — the parent is at `max_depth` (default 3; initial stages are depth 1);
+- **no routable gap** in the table below.
 
-Then run the digest:
-
-```bash
-python3 <skill-dir>/scripts/findings.py digest cases/<id>
-```
-
-If a stage has `lint FAIL`, message it to fix the file before step 6. Decide from the digest whether a follow-up stage can fill a gap before `synthesize` runs:
+Brief each hop from the stage whose gap it closes (`brief cases/<id> <stage> --after <parent>`, or `--supplement-of <parent> --source <tag>` for a same-stage follow-up). `brief` refuses a hop over either limit; that gap goes to the report as a gap.
 
 | Gap signal in findings | Follow-up stage |
 |---|---|
@@ -228,39 +215,26 @@ If a stage has `lint FAIL`, message it to fix the file before step 6. Decide fro
 | casket phase/layer "unexplored (reason: ...)" or symbol/version question from crash-analyze | source-trace |
 | `TODO(iac-author)` marked *service-semantics* | doc-search (or lead step-5a supplement) |
 
-- **Cap: at most 2 follow-up stages per case, one follow-up round** (static-track only).
-- A same-stage follow-up is briefed as `<stage>-<source>-supplement.md` with `supplement_of:`.
+Follow-ups are static-track only. A supplement writes `<stage>-<source>-supplement.md` with `supplement_of:`; its brief names the next free finding block.
 
 ### 5a. Lead-side supplemental searches
 
-When a subagent stage fails or returns `status: partial` with MCP gaps and the lead's own session has the MCP server connected, the lead runs the supplemental searches directly and writes `<stage>-<source>-supplement.md` (with `supplement_of:` / `source:` frontmatter and finding numbers in blocks of 10 starting at F20). Read `references/findings-format.md` before writing one, and run `findings.py lint` on it afterwards.
+When a stage fails or returns `status: partial` with MCP gaps the lead's own session can reach, the lead runs those searches itself and writes `<stage>-<source>-supplement.md` (`supplement_of:` / `source:` frontmatter, findings from F20 in blocks of 10). Read `references/findings-format.md` first; run `findings.py lint` on it after.
 
 ### 6. Launch synthesize
 
-First close and freeze the evidence chain over the inputs `synthesize` will read (read `references/evidence-chain.md` if any command reports non-OK):
+Freeze the fact base, then brief `synthesize` (read `references/evidence-chain.md` if `freeze` reports non-OK):
 
 ```bash
-python3 <skill-dir>/scripts/chain.py verify cases/<id>
-python3 <skill-dir>/scripts/chain.py seal cases/<id>
-python3 <skill-dir>/scripts/chain.py lock cases/<id>
+python3 <skill-dir>/scripts/pipeline.py freeze cases/<id>
+python3 <skill-dir>/scripts/pipeline.py brief cases/<id> synthesize
 ```
 
-Generate the anchor map for evidence links and paste its full stdout text as an `## Anchor Map` section in the `synthesize` brief:
-
-```bash
-python3 <skill-dir>/scripts/anchors.py cases/<id>/findings/
-```
-
-Include `<skill-dir>` (absolute path) in the brief so `synthesize` runs `reportlint.py`, `linkcheck.py`, and `quotecheck.py` on its own report before reporting complete. **Synthesize always writes in English**:
-- `report_language: en` (or absent) → `results/synthesis.md`.
-- `report_language: ja` → `results/synthesis-en.md`, then launch `localize` (step 6a).
+`freeze` runs `findings.py lint` and `chain.py verify`, writes `anchors.py` output to `audit/anchor-map.tsv`, then `chain.py seal` and `lock` — nothing is sealed or locked if a step fails. The brief names `audit/anchor-map.tsv` (never pasted) and the `reportlint.py` / `linkcheck.py` / `quotecheck.py` runs `synthesize` does on its own report. **Synthesize always writes in English**: `results/synthesis.md` for `en`; `results/synthesis-en.md` for `ja`, then step 6a. A send-back revision re-runs `brief … synthesize` (a relaunch, not charged).
 
 ### 6a. Launch localize (only when `report_language` ≠ `en`)
 
-After `results/synthesis-en.md` exists, launch `localize` with:
-1. The case directory path
-2. The **Anchor Map** from step 6
-3. `<skill-dir>` (absolute path) so `localize` runs `prosecheck.py`, `linkcheck.py`, `quotecheck.py`, and `reportlint.py` before reporting complete
+After `results/synthesis-en.md` exists, launch `localize` with `pipeline.py brief cases/<id> localize` (anchor map plus its `prosecheck.py` / `linkcheck.py` / `quotecheck.py` / `reportlint.py` runs).
 
 **Do not specify a Japanese prose style in the brief** — style is governed by `scripts/textlintrc.json` (である調 by default).
 
@@ -274,32 +248,26 @@ python3 <skill-dir>/scripts/gates.py cases/<id>
 
 | # | Command | FAIL → |
 |---|---|---|
-| 1 | `chain.py verify cases/<id>` | evidence tampered after seal → record in `audit/`, write `review-queue/NEEDS_HUMAN_<id>.md` |
-| 2 | `approvalcheck.py cases/<id>` | lab-verify ran with no `review-queue/APPROVE_<id>*.md` → record in `audit/`, `NEEDS_HUMAN_<id>.md` |
-| 3 | `reportlint.py cases/<id>` | missing section/cell or mismatched count/`model:` → **C2/section**; unsupported hypothesis rank → **C1/basis**; nonexistent finding ref → **C1/ref** |
-| 4 | `urlcheck.py cases/<id>/results/synthesis.md` | dead citation (404/410, unresolvable host) → **C1/url** |
-| 5 | `quotecheck.py cases/<id>/results/synthesis.md` | mutated/fabricated quote → **C2/quote-mismatch**; no attributed quotes → **C2/quote-absent** |
-| 6 | `versioncheck.py cases/<id>` | unpinned source citation → **C2/version** |
-| 7 | `linkcheck.py cases/<id>/results/synthesis.md` | local link resolves to no file/anchor → **C1/link** |
-| 8 | `prosecheck.py cases/<id>` | `report_language: ja` only — prose defect → **C2/prose** (→ localize) |
+| 1 | `chain.py verify` | tampered after seal → note in `audit/`, `review-queue/NEEDS_HUMAN_<id>.md` |
+| 2 | `approvalcheck.py` | lab-verify ran with no `review-queue/APPROVE_<id>*.md` → note in `audit/`, `NEEDS_HUMAN_<id>.md` |
+| 3 | `reportlint.py` | missing section/cell, mismatched count/`model:` → **C2/section**; unsupported rank → **C1/basis**; nonexistent finding ref → **C1/ref** |
+| 4 | `urlcheck.py` | dead citation (404/410, unresolvable host) → **C1/url** |
+| 5 | `quotecheck.py` | mutated/fabricated quote → **C2/quote-mismatch**; none attributed → **C2/quote-absent** |
+| 6 | `versioncheck.py` | unpinned source citation → **C2/version** |
+| 7 | `linkcheck.py` | local link to no file/anchor → **C1/link** |
+| 8 | `prosecheck.py` | `report_language: ja` only — prose defect → **C2/prose** (→ localize) |
 
-**A notice means *not checked*, never *passed*.** On any FAIL, WARN, or NOTICE, or before writing a send-back brief, read `references/quality-gates.md` for full check behavior, fail directions, and the **C1 (GROUNDING)** / **C2 (COMPLETENESS & FIDELITY)** judgment-gate definitions:
+**A notice means *not checked*, never *passed*.** On any FAIL, WARN or NOTICE, or before a send-back brief, read `references/quality-gates.md` (check behavior, fail directions, **C1 (GROUNDING)** / **C2 (COMPLETENESS & FIDELITY)** definitions):
 - **C1 sub-codes**: `C1/ref`, `C1/url`, `C1/link`, `C1/basis`, `C1/spec`, `C1/currency`, `C1/source-of-truth`
 - **C2 sub-codes**: `C2/section`, `C2/artifact`, `C2/quote-absent`, `C2/quote-mismatch`, `C2/version`, `C2/prose`
 
-Record every send-back before writing the revision brief:
+Record every send-back before writing the revision brief, with `sendback.py record cases/<id> <sub-code> [...]` (on a `ja` report, `C2/prose` and translation-only `C1/link` go to localize alone, not synthesize), and obey the verdict (`OK` → targeted in-place revision naming the defect class; `RECONSIDER` → last allowed round; `ESCALATE` → stop, write `review-queue/NEEDS_HUMAN_<id>.md`). Both gates pass → `review-queue/DONE_<id>.md`.
+
+**Close the case every time a handoff file is written**, and again whenever a later round re-closes it. `case.yaml` is locked since step 6; never Edit it. `handoff` requires the `review-queue/` file — for `done` also a passing `gates.py` and no `sendback.py` ESCALATE — then runs `chain.py close` (rewrites `status:`, seals, relocks; refuses `done` on an unverifiable chain).
 
 ```bash
-python3 <skill-dir>/scripts/sendback.py record cases/<id> <sub-code> [<sub-code> ...]
-```
-
-On a `ja` report, `C2/prose` and translation-only `C1/link` go to localize alone, not synthesize. Obey the verdict (`OK` → targeted in-place revision naming the defect class; `RECONSIDER` → last allowed round; `ESCALATE` → stop, write `review-queue/NEEDS_HUMAN_<id>.md`). Both gates pass → `review-queue/DONE_<id>.md`.
-
-**Close the case in `case.yaml` every time a handoff file is written.** Run the command below together with each `DONE_` / `NEEDS_HUMAN_` file, and again whenever a later round (lab-verify, report revision) re-closes the case. `case.yaml` has been locked since step 6, so do not Edit it. `close` unlocks it, rewrites `status:`, seals the change and locks it again in one step. It refuses `done` on a chain that does not verify: close such a case as `needs_human`.
-
-```bash
-python3 <skill-dir>/scripts/chain.py close cases/<id>                        # DONE_<id>.md
-python3 <skill-dir>/scripts/chain.py close cases/<id> --status needs_human   # NEEDS_HUMAN_<id>.md
+python3 <skill-dir>/scripts/pipeline.py handoff cases/<id> --status done          # DONE_<id>.md
+python3 <skill-dir>/scripts/pipeline.py handoff cases/<id> --status needs_human   # NEEDS_HUMAN_<id>.md
 ```
 
 ### What the lead does NOT do
@@ -311,7 +279,7 @@ Never read source, search docs, chase PRs/Jira, analyze crashes, write IaC, buil
 ## Inter-stage data format & Evidence chain
 
 - **Findings format**: YAML frontmatter (`stage`, `case`, `date`, `status`, `model`, `tool_calls`, `duration_s`) + `### F<N>:` blocks with `Confidence`, `Basis` (`VERIFIED | REASONED | ASSUMED`), `Type`, `Detail`, `Ref`. Full schema in `references/findings-format.md`.
-- **Evidence chain**: `cases/<id>/chain.jsonl` is an append-only sha256 ledger; `hooks/evidence-chain.py` auto-seals tracked writes, `hooks/evidence-lock.py` denies writes to locked files, `hooks/evidence-shell.py` denies shell writes to sealed files, `hooks/evidence-drift.py` denies writes over out-of-band drift, and `hooks/findings-truncation.py` denies overwrites that drop findings. Full semantics in `references/evidence-chain.md`.
+- **Evidence chain**: `cases/<id>/chain.jsonl` is an append-only sha256 ledger. Hooks auto-seal tracked writes (`evidence-chain.py`) and deny writes to locked files (`evidence-lock.py`), shell writes to sealed files (`evidence-shell.py`), writes over out-of-band drift (`evidence-drift.py`), and overwrites that drop findings (`findings-truncation.py`). Full semantics in `references/evidence-chain.md`.
 
 ## Safety (invariant)
 
@@ -339,12 +307,13 @@ Light stages are pinned to `sonnet` so an Opus lead session does not run search,
 
 ## Failure handling, Escalation & Learning loop
 
-- **Failure handling**: if a stage fails, write `status: failed` in its findings file, record details in `cases/<id>/audit/`, do not block other stages, and hand off as `NEEDS_HUMAN_*` if the gap is critical. Once `NEEDS_HUMAN_*` files accumulate in `review-queue/`, batch them into `review-queue/CONSULT_<date>.md`.
-- **Learning loop (`janus-lessons`)**: project-local lessons live in `.claude/skills/janus-lessons/SKILL.md` (or `.agents/skills/janus-lessons/SKILL.md` in Antigravity). Create on first case if absent; copy relevant entries into stage briefs at fan-out; append new `- <symptom> → <wrong move> → <correct move> [case: <project>/<id>]` entries at case close only with human approval. `self-improver` runs every 10 `verdict.md` files (or weekly) and proposes promoting recurring lessons (`≥2` cases) via `review-queue/IMPROVE_*`.
-- **Reference assets (`ocp-triage-heuristics`)**: read-only OpenShift SRE reference at `skills/ocp-triage-heuristics/SKILL.md`. Copy relevant sections into stage briefs for OpenShift cases (🔍 DIAGNOSTIC items are read-only; ⚠️ REMEDIATION items are report-only recommendations).
+- **Failure handling**: a failed stage gets `status: failed` and an `audit/` note, never blocks other stages, and becomes `NEEDS_HUMAN_*` if the gap is critical. Batch accumulated `NEEDS_HUMAN_*` files into `review-queue/CONSULT_<date>.md`.
+- **Learning loop (`janus-lessons`)**: project-local lessons in `.claude/skills/janus-lessons/SKILL.md` (`.agents/skills/…` in Antigravity); create on first case if absent, `--append` relevant entries into briefs, and add `- <symptom> → <wrong move> → <correct move> [case: <project>/<id>]` entries at case close only with human approval. `self-improver` (every 10 `verdict.md` files or weekly) proposes promoting lessons seen in `≥2` cases via `review-queue/IMPROVE_*`.
+- **Reference assets (`ocp-triage-heuristics`)**: read-only OpenShift SRE reference at `skills/ocp-triage-heuristics/SKILL.md`, appended into briefs for OpenShift cases (🔍 DIAGNOSTIC read-only; ⚠️ REMEDIATION report-only).
 - **MCP dependencies**: see step 1 and `references/mcp-dependencies.md`.
 
 ## Antigravity host notes (`agy`)
 
-- **Subagent tools, models, and Orchestrator (Argon)**: `plugins/janus/agents/*.md` declare Claude Code tool names and `sonnet` / `inherit`. Before running on Antigravity, run `python3 scripts/sync-agy-agents.py` to generate `.agents/agents/` overrides (`model: pro` for heavy stages, `inherit` for light stages) and `.agents/rules/janus-orchestrator.md` (two-phase Planner/Executor split and `invoke_subagent` `Model` table; source in `plugins/janus/rules/AGENTS.md`).
-- **Quota / mid-stage recovery**: If a subagent stops mid-stage (e.g., `429 RESOURCE_EXHAUSTED` after completing MCP queries), launch a replacement subagent with the stopped subagent's `transcript.jsonl` path so it writes and lints `findings/*.md` / `results/*.md` without repeating MCP calls.
+- **Subagent tools, models, and Orchestrator (Argon)**: agents declare Claude Code tool names and family aliases (`sonnet` / `inherit`), so before running on Antigravity run `python3 scripts/sync-agy-agents.py`. It generates `.agents/agents/` overrides (`model: pro` heavy, `inherit` light) and `.agents/rules/janus-orchestrator.md` from `plugins/janus/rules/AGENTS.md` (Planner/Executor split, `invoke_subagent` `Model` table).
+- **Phase 2 as a `run_workflow`**: `scripts/agy_pipeline_workflow.py` (parallel static stages → `status` → `freeze` → `synthesize` → `localize` → `gates.py`; hands back on outstanding stages, lint FAIL, or listed Gaps). See `references/pipeline-cli.md`.
+- **Quota / mid-stage recovery**: if a subagent stops mid-stage (e.g. `429 RESOURCE_EXHAUSTED` after its MCP queries), relaunch it (same `brief`, not charged) with the stopped subagent's `transcript.jsonl` path so it writes and lints its file without repeating MCP calls.

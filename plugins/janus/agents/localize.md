@@ -16,8 +16,10 @@ Japanese and fix all evidence links using the anchor map.
 
 1. `cases/<id>/results/synthesis-en.md` — the English report draft from
    synthesize
-2. The **Anchor Map** provided in your brief (tab-separated lines:
-   `file  #slug  heading`)
+2. The **anchor map** at `cases/<id>/audit/anchor-map.tsv` (your brief
+   names its absolute path; tab-separated lines `file  #slug  heading`,
+   written by `pipeline.py freeze` from `anchors.py`) — read the file,
+   never a pasted copy
 3. `cases/<id>/case.yaml` — for case metadata
 
 ## Process
@@ -68,23 +70,21 @@ is a fabricated quote.
 ### 5. Fix evidence links using the anchor map
 
 For every `[text](../findings/<file>.md#<slug>)` link in the report,
-look up the correct `#slug` in the anchor map provided in your brief.
+look up the correct `#slug` in `audit/anchor-map.tsv`.
 Copy the slug verbatim from the map. Never compute slugs by hand.
 If a slug is tagged `(file-only)` in the anchor map (non-ASCII slug),
 keep the link as file-path-only — do not add the `#fragment`.
 
-**Verify the map against `anchors.py` before relying on it.** The
-script is ground truth; the pasted map is a convenience copy that
-travels through hand-assembly and shell pipelines to reach you, and a
-clipped fragment is indistinguishable from a correct one by eye:
+**`anchors.py` is ground truth; the file is its saved output**, sealed
+at freeze. If the file is missing, or a findings file changed after
+freeze, regenerate the map and use that instead:
 
 ```bash
 python3 <anchors-script> cases/<id>/findings/
 ```
 
 (`anchors.py`, beside `linkcheck.py` in the skill scripts directory.)
-Where the two disagree, the script wins. Running it costs one call and
-removes a whole class of late `linkcheck.py` failures.
+Where the two disagree, the script wins.
 
 In the common case you are translating an already-correct English
 draft, so the simplest safe rule is: **carry every link across

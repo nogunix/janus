@@ -136,7 +136,7 @@ flowchart TD
     fanin["3&nbsp;· Fan-in — read findings, spot gaps"]
 
     follow["github-trace · jira-trace<br/>(conditional, read-only)"]
-    fanin -.->|"a stage surfaced a<br/>PR / Jira key"| follow
+    fanin -.->|"a stage surfaced a<br/>PR / Jira key<br/>(budget: max_stage_runs · max_depth)"| follow
     follow -.->|"findings/&lt;stage&gt;.md"| fanin
 
     fanin --> syn["synthesize — cross-reference all findings"]
@@ -315,8 +315,10 @@ adding `.agents/plugins.json` (`{"entries": [{"path": "plugins"}]}`).
    - **Planner (Argon)** owns Intake & Composition (Steps 1–2), Dynamic Gate
      review (Step 4), Fan-in gap/follow-up decisions (Step 5), and C1/C2
      Judgment Gates (Step 7).
-   - **Executor** handles mechanical execution (`caselint.py`, `invoke_subagent`,
-     `findings.py digest`, `chain.py`, `anchors.py`, `gates.py`).
+   - **Executor** handles mechanical execution (`pipeline.py init / brief /
+     status / freeze / handoff`, `invoke_subagent`, `gates.py`) — or runs
+     Phase 2 in one go as a `run_workflow` with
+     `skills/janus/scripts/agy_pipeline_workflow.py`.
    - **Hybrid subagent models**: `invoke_subagent` passes `Model: "pro"` for
      heavy-reasoning stages (`crash-analyze`, `lab-verify`, `synthesize`,
      `self-improver`, `upstream-adviser`) and `Model: "inherit"` for all other
@@ -334,6 +336,8 @@ plugins/janus/
   rules/AGENTS.md                    # Antigravity Orchestrator (Argon) & hybrid model rules
   skills/janus/SKILL.md              # /janus — pipeline driver
   skills/janus/references/           # SKILL.md / doc-search detail, read on demand
+  skills/janus/scripts/pipeline.py   # lead's mechanical steps: init, brief, status, freeze, handoff + stage budget
+  skills/janus/scripts/agy_pipeline_workflow.py # Antigravity run_workflow template for Phase 2
   skills/janus/scripts/gates.py      # runs the eight step-7 checks, prints only non-passes
   skills/janus/scripts/caselint.py   # case.yaml vocabulary check, run at intake
   skills/janus/scripts/reportlint.py # report structure + recomputed counts (C2/section, C1/basis)

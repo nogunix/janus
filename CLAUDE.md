@@ -23,7 +23,7 @@ Both are stdlib-only and offline (no network, no MCP servers).
 `selftest.py` has no test filter. To run one test function in isolation
 (`test_chain`, `test_lock`, `test_quotecheck`, `test_urlcheck`,
 `test_versioncheck`, `test_linkcheck`, `test_anchors`, `test_prosecheck`,
-`test_gates`, `test_findings`, `test_gslides`, `test_jpfont`):
+`test_gates`, `test_findings`, `test_gslides`, `test_jpfont`, `test_pipeline`):
 
 ```bash
 python3 -c "
@@ -36,9 +36,21 @@ m.test_chain(); print('failures:', m.failures)
 
 The integrity scripts are also CLIs, run against a case directory
 (`gates.py` runs all seven step-7 checks in one call and prints only what
-is not a clean pass; `caselint.py` runs at intake, before any stage):
+is not a clean pass; `caselint.py` runs at intake, before any stage).
+`pipeline.py` wraps the lead's mechanical steps around them — case
+creation, deterministic stage briefs (into `audit/briefs/`), the
+stage-run budget (`max_stage_runs` / `max_depth` in `case.yaml`), the
+fan-in freeze that writes `audit/anchor-map.tsv`, and the handoff close;
+`agy_pipeline_workflow.py` is the same Phase 2 as an Antigravity
+`run_workflow` template:
 
 ```bash
+python3 plugins/janus/skills/janus/scripts/pipeline.py init <id> --mode theme|artifact [--theme ...] [--tracks a,b]
+python3 plugins/janus/skills/janus/scripts/pipeline.py brief cases/<id> <stage> [--after P | --supplement-of P] [--append FILE]
+python3 plugins/janus/skills/janus/scripts/pipeline.py status cases/<id> [--json]
+python3 plugins/janus/skills/janus/scripts/pipeline.py freeze cases/<id> [--failed STAGE --reason TEXT]
+python3 plugins/janus/skills/janus/scripts/pipeline.py handoff cases/<id> --status done|needs_human
+python3 plugins/janus/skills/janus/scripts/agy_pipeline_workflow.py cases/<id> --stages a,b [--dry-run]
 python3 plugins/janus/skills/janus/scripts/caselint.py cases/<id>
 python3 plugins/janus/skills/janus/scripts/gates.py cases/<id> [--skip urlcheck] [--verbose]
 python3 plugins/janus/skills/janus/scripts/reportlint.py cases/<id> [report.md]

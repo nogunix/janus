@@ -413,10 +413,12 @@ translation).
   [audit/lab-1.log](../audit/lab-1.log)
   ```
 
-  **Use the anchor map provided in your brief** to get the exact
-  slugs — **never compute slugs by hand.** The lead runs
-  `anchors.py` on the findings before launching you and includes the
-  output as an `## Anchor Map` section in your brief. Each line is:
+  **Read the anchor map at `cases/<id>/audit/anchor-map.tsv`** (your
+  brief names its absolute path) to get the exact slugs — **never
+  compute slugs by hand.** `pipeline.py freeze` writes it from
+  `anchors.py` over the frozen findings, byte-for-byte, and seals it
+  in the evidence chain before you are launched; read the file with
+  Read, never ask for it to be pasted into a brief. Each line is:
 
   ```
   findings/doc-search.md	#f1-管理者-ack-が必須-...	F1: 管理者 ACK が必須 — ...
@@ -435,24 +437,23 @@ translation).
   resolves in one viewer breaks in another. File-level links always
   resolve; `linkcheck.py` only checks fragments when present.
 
-  **`anchors.py` is ground truth; the pasted map is a convenience
-  copy of it.** Run the script yourself and reconcile before you rely
-  on the map:
+  **`anchors.py` is ground truth; the file is its saved output.** The
+  map used to be pasted into the brief, and a brief travels through
+  shell pipelines on its way to you: in one real case a lead's
+  `cut -c1-230` silently clipped fifteen fragments mid-string, and the
+  breakage only surfaced when `linkcheck.py` failed on 29 links late
+  in the run. Reading the file removes that hop. If
+  `audit/anchor-map.tsv` is missing, or a findings file changed after
+  freeze (a lead-side revision), regenerate the map yourself and use
+  that:
 
   ```bash
   python3 <anchors-script> cases/<id>/findings/
   ```
 
   where `<anchors-script>` is `anchors.py`, next to `linkcheck.py` in
-  the skill scripts directory. Do this whether or not a map was
-  pasted — it costs one call and it is the only way to know the map
-  is intact. A brief is hand-assembled text that travels through
-  shell pipelines on its way to you, and a truncated or stale
-  fragment looks exactly like a correct one: in one real case a
-  lead's `cut -c1-230` silently clipped fifteen fragments mid-string,
-  and the breakage only surfaced when `linkcheck.py` failed on 29
-  links late in the run. Where the map and the script disagree, the
-  script wins, every time.
+  the skill scripts directory. Where the file and the script disagree,
+  the script wins, every time.
 
   If the script itself is unavailable, say so in your completion
   notice and fall back to `grep -n '^###' cases/<id>/findings/*.md`
