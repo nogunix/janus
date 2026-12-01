@@ -66,7 +66,8 @@ Based on approved backend:
 
 Record the provisioned environment in the lab resource ledger.
 
-**Executing the IaC.** Run it as explicit shell commands — `terraform
+**Executing the IaC.** Run it with the CLI iac-author's findings name
+(`cli: terraform | tofu`), as explicit shell commands — `terraform
 plan` (review it before applying), `terraform apply`,
 `ansible-playbook` — from `cases/<id>/iac/`, teed into
 `cases/<id>/audit/`. Do this via Bash and not through an MCP wrapper:

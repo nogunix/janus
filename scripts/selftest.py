@@ -854,6 +854,23 @@ def test_caselint():
         check(any("sauce" in p and "composes no stage" in p for p in problems),
               "caselint: a track outside the composition table is a FAIL")
 
+        y.write_text(good.replace("tracks: [documentation, source]",
+                                  "tracks: [documentation, source, lore]"))
+        problems, _ = cl.run(case)
+        check(not problems, "caselint: the `lore` track is accepted")
+
+        y.write_text(good.replace("tracks: [documentation, source]",
+                                  "tracks: [documentation, cluster]"))
+        problems, _ = cl.run(case)
+        check(any("cluster_context" in p for p in problems),
+              "caselint: the `cluster` track with no cluster_context is a FAIL")
+
+        y.write_text(good.replace("tracks: [documentation, source]",
+                                  "tracks: [documentation, cluster]\n"
+                                  "cluster_context: admin/api-lab-example-com:6443"))
+        problems, _ = cl.run(case)
+        check(not problems, "caselint: the `cluster` track with a cluster_context is accepted")
+
         y.write_text(good.replace("status: intake", "status: done-ish"))
         problems, _ = cl.run(case)
         check(any("status" in p for p in problems),
@@ -2086,6 +2103,39 @@ def test_mcp_boundary_hook():
         )
         is None,
         "mcp-boundary: Kubernetes Secret/OAuth token reads denied, Pod reads allowed",
+    )
+
+    for server in ("openshift-mcp", "openshift-mcp-server", "kubernetes"):
+        check(
+            all(
+                mb.denied_reason(f"mcp__{server}__{tool}", {}) is not None
+                for tool in ("pods_exec", "pods_delete", "resources_create_or_update",
+                             "nodes_debug_exec", "vm_lifecycle", "create_silence")
+            )
+            and mb.denied_reason(f"mcp__{server}__configuration_view", {}) is not None
+            and all(
+                mb.denied_reason(f"mcp__{server}__{tool}", {}) is None
+                for tool in ("pods_log", "events_list", "nodes_log", "get_alerts",
+                             "execute_range_query", "get_silences")
+            ),
+            f"mcp-boundary: {server} mutating tools and configuration_view denied, "
+            "cluster-diag read tools allowed",
+        )
+    check(
+        mb.denied_reason(
+            "call_mcp_tool",
+            {"ServerName": "openshift-mcp-server", "ToolName": "pods_run", "Arguments": {}},
+        )
+        is not None
+        and mb.denied_reason("mcp_openshift-mcp-server_resources_delete", {}) is not None
+        and mb.denied_reason("mcp_openshift-mcp-server_pods_list", {}) is None,
+        "mcp-boundary: OpenShift mutating tools denied on Antigravity (call_mcp_tool and mcp_*)",
+    )
+    check(
+        mb.denied_reason("mcp__alertmanager__create_silence", {}) is None
+        and mb.denied_reason("mcp__kernel-lore__lore_stable_backport_status", {}) is None
+        and mb.denied_reason("mcp_kernel-lore_lore_thread", {}) is None,
+        "mcp-boundary: kube write names are server-scoped; kernel-lore reads allowed",
     )
 
     sync_mod = load("sync-agy-agents", Path(__file__).resolve().parent)

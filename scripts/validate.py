@@ -389,6 +389,10 @@ MCP_SERVER_NAME_ALIASES = {
     # "Red Hat Documentation MCP Server", which `claude mcp add` rejects
     # (spaces), so it is not an alias anyone can actually register.
     "rh-docs": "Red-Hat-documentation",
+    # cluster-diag's live-read server: JANUS's short name and the project
+    # name it is commonly registered under. (Its README's snippets use the
+    # generic `kubernetes`, which is not granted — rename it.)
+    "openshift-mcp": "openshift-mcp-server",
 }
 
 
@@ -420,6 +424,51 @@ def validate_mcp_server_aliases(plugin_dir: Path) -> None:
                     f"{rel(agent_md)} grants 'mcp__{alias}__{tool}' but not "
                     f"'mcp__{short}__{tool}' — the server is invisible to the "
                     f"agent when registered under JANUS's documented name"
+                )
+
+
+# cluster-diag reads a live cluster, so its grants are checked against an
+# allowlist rather than a denylist: the OpenShift MCP server keeps adding
+# toolsets (kubevirt, netedge, alert-rule writes), and a new mutating tool
+# must fail the build without anyone having to remember to ban it here.
+OPENSHIFT_MCP_SERVERS = ("openshift-mcp", "openshift-mcp-server")
+OPENSHIFT_MCP_READ_TOOLS = {
+    "events_list", "pods_list", "pods_list_in_namespace", "pods_get",
+    "pods_log", "pods_top", "nodes_log", "nodes_stats_summary", "nodes_top",
+    "namespaces_list", "projects_list", "resources_get", "resources_list",
+    "get_alerts", "get_silences", "execute_instant_query",
+    "execute_range_query", "list_metrics", "get_label_names",
+    "get_label_values", "get_series", "show_timeseries",
+}
+
+
+def validate_cluster_read_grants(plugin_dir: Path) -> None:
+    """No agent may hold a cluster-mutating or kubeconfig-dumping tool.
+
+    `configuration_view` returns the kubeconfig — bearer tokens and client
+    keys — so it is refused under every server name, not only the two
+    OpenShift spellings. Every other grant on an OpenShift server must be
+    one of the enumerated read tools; `hooks/mcp-boundary.py` is the
+    runtime backstop for the same boundary."""
+    for agent_md in sorted(plugin_dir.glob("agents/*.md")):
+        fm = parse_frontmatter(agent_md)
+        if fm is None:
+            continue
+        for tool in sorted(parse_tools(fm)):
+            m = re.fullmatch(r"mcp__([\w-]+)__(.+)", tool)
+            if not m:
+                continue
+            server, name = m.groups()
+            if name == "configuration_view":
+                error(
+                    f"{rel(agent_md)} grants '{tool}' — it dumps the kubeconfig "
+                    "(tokens, client keys) into the context window"
+                )
+            elif server in OPENSHIFT_MCP_SERVERS and name not in OPENSHIFT_MCP_READ_TOOLS:
+                error(
+                    f"{rel(agent_md)} grants '{tool}' — not one of the enumerated "
+                    "read-only OpenShift MCP tools (a wildcard or a mutating tool "
+                    "collapses cluster-diag's never-mutate boundary)"
                 )
 
 
@@ -684,6 +733,7 @@ def main() -> int:
         validate_model_sync(plugin_dir)
         validate_model_aliases(plugin_dir)
         validate_tool_grants(plugin_dir)
+        validate_cluster_read_grants(plugin_dir)
         validate_mcp_server_aliases(plugin_dir)
         validate_okp_doc_id_sync(plugin_dir)
         validate_readme_agent_sync(plugin_dir)

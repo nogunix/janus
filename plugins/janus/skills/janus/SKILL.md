@@ -19,14 +19,11 @@ description: >-
 Investigate an OpenShift / RHEL / CNV question — a kernel crash, an
 upgrade-compatibility concern, a CVE impact, a component behavior — and lay
 **evidence, ranked hypotheses, and repro steps** on the table for a human to
-decide. The lead (this session) acts as the Unix shell: it composes a
-pipeline of small agent stages connected by a universal finding format,
-gates the dynamic stages, and quality-checks the report. **The human makes
-the final call.**
-
-Design principle: **Unix philosophy** — one tool, one job. Connect via
-text streams (`findings/`). Compose small tools. The shell (lead) only
-connects, it does not process.
+decide. Design principle: **Unix philosophy** — one tool, one job. The lead
+(this session) is the shell: it composes small agent stages connected by a
+universal finding format (`findings/`), gates the dynamic stages, and
+quality-checks the report; it only connects, it does not process. **The
+human makes the final call.**
 
 ```
 { doc-search, source-trace, crash-analyze, iac-author | [approve] lab-verify } | synthesize [| localize]
@@ -42,14 +39,17 @@ connects, it does not process.
 | **source-trace** | Version-specific source tracing | findings/source-trace.md | casket-mcp (optional) | Static | sonnet |
 | **github-trace** | Upstream GitHub PR/issue/commit deep-dive | findings/github-trace.md | github MCP (read-only) | Static | sonnet |
 | **jira-trace** | Jira ticket deep-dive (RHEL-/OCPBUGS-/CNV-…) | findings/jira-trace.md | atlassian (Rovo MCP, read-only) | Static | sonnet |
+| **lore-trace** | Upstream kernel patch/backport/LKML verification | findings/lore-trace.md | kernel-lore MCP (read-only) | Static | sonnet |
+| **cluster-diag** | Live OpenShift diagnostics (events, logs, alerts, metrics) | findings/cluster-diag.md | openshift-mcp (read-only) | Live read | sonnet |
 | **crash-analyze** | vmcore/coredump analysis | findings/crash-analyze.md | drgn-mcp + gdb | Static | inherit |
-| **iac-author** | Authors + statically validates the lab's IaC | findings/iac-author.md + `iac/` | terraform-mcp + ansible-mcp (authoring subset) | Static | sonnet |
+| **iac-author** | Authors + statically validates the lab's IaC | findings/iac-author.md + `iac/` | terraform-mcp / opentofu-mcp + ansible-mcp (authoring subset) | Static | sonnet |
 | **lab-verify** | Live cluster verification | findings/lab-verify.md | oc, terraform CLI, bpftrace, linux-mcp | Dynamic | inherit |
 | **synthesize** | All findings → English report | results/synthesis.md (en) or results/synthesis-en.md (ja) | Read only | Static | inherit |
 | **localize** | English report → Japanese report | results/synthesis.md | Read only | Static | sonnet |
 
-- **github-trace and jira-trace** are conditional follow-up stages: launch them at fan-in when another stage's findings reference a GitHub PR/issue/commit or a Jira ticket that no other stage can open. Include up front only when the case question itself names one.
+- **github-trace, jira-trace and lore-trace** are conditional follow-up stages: launch them at fan-in when another stage's findings reference a GitHub PR/issue/commit, a Jira ticket, or an upstream kernel commit / patch / LKML thread that no other stage can open. Include up front only when the case question itself names one.
 - **source-trace** is opportunistic (`casket` MCP is optional). When preflight finds no `casket` server connected, drop source-trace silently and note it once as a gap in the report.
+- **cluster-diag** is a live read: `cluster` track only, on the `cluster_context` approved at step 2 (see Safety).
 - **iac-author and lab-verify** are one lab split at the execution boundary (`iac-author | [approve] lab-verify`). Writing `.tf`/`.yml` touches nothing, so iac-author is static and autonomous; applying that code is lab-verify's job behind `review-queue/APPROVE_<id>.md` via explicit Bash commands recorded in `audit/`. The executing ansible-MCP tools (`ansible_navigator`, `ade_setup_environment`) are granted to no stage, and terraform grants are enumerated, never wildcarded.
 
 ## Periodic agents (outside the pipeline)
@@ -82,6 +82,7 @@ The **lead creates `cases/<id>/case.yaml` at intake**; no stage ever writes it.
 Optional fields:
 - `version_scope` — product version(s) in scope, grouped by product (e.g. `OCP: ["4.20"]`, `RHEL: ["9.6"]`). A scope entry matches its own z-streams (`4.16` covers `4.16.55`); `versioncheck.py` uses it to flag off-scope drift.
 - `related_cases` — ids of earlier cases this one continues. A `done` case is never reopened for a new objective: new scope gets a new case naming the old one here. Lab work the lead runs itself still writes a `findings/<stage>.md` that passes `findings.py lint`.
+- `cluster_context` — kubeconfig context cluster-diag reads; required with the `cluster` track (caselint FAILs without it).
 - `report_language` — `en` (default) or `ja`. Headings, table headers and the label vocabulary stay English in both modes (gate C2/section and mechanical checks read them by name). `ja` composes `localize` and enables `prosecheck.py`.
 - `max_stage_runs` (default `8`), `max_depth` (default `3`) — the step-5 loop budget: investigation stage runs, and follow-up hops deep (`crash-analyze → source-trace → jira-trace` is depth 3). `caselint.py` FAILs a non-positive-integer; `pipeline.py brief` enforces both.
 
@@ -101,6 +102,8 @@ The `tracks` field in `case.yaml` determines which stages run:
 | `[debug]` | `crash-analyze \| synthesize` |
 | `[documentation, source, github]` | `{ doc-search, source-trace, github-trace } \| synthesize` |
 | `[documentation, source, jira]` | `{ doc-search, source-trace, jira-trace } \| synthesize` |
+| `[documentation, source, lore]` | `{ doc-search, source-trace, lore-trace } \| synthesize` |
+| `[documentation, cluster]` | `{ doc-search, cluster-diag } \| synthesize` |
 
 `{ }` = parallel fan-out · `|` = serial pipe · `[approve]` = human safety gate.
 
@@ -123,10 +126,10 @@ Fix every FAIL before composing (`report_language: jp` would compose `localize` 
 Then check each composed stage's required MCP server (`claude mcp list` or `agy mcp list` showing `✔ Connected`):
 - `doc-search` → `okp-mcp` (+ optional `rh-docs`, `rh-security-mcp`, `rh-api-mcp`, `mslearn`, `aws-*`, `slack`)
 - `source-trace` → `casket` (optional; drop silently if absent)
-- `github-trace` → `github`
-- `jira-trace` → `atlassian`
+- `github-trace` → `github` · `jira-trace` → `atlassian` · `lore-trace` → `kernel-lore`
+- `cluster-diag` → `openshift-mcp` or `openshift-mcp-server`
 - `crash-analyze` → `drgn`
-- `iac-author` → `terraform` and/or `ansible` (runs with either connected, recording the missing half as a gap; drop only when neither is connected)
+- `iac-author` → `terraform` / `opentofu` and/or `ansible` (runs with either connected, recording the missing half as a gap; drop only when neither is connected)
 - `lab-verify` → `linux`
 
 Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never briefed, never launched to fail at runtime.
@@ -138,15 +141,18 @@ Pipeline for <case-id>:
   { doc-search, source-trace } | synthesize
 
   Static (autonomous): doc-search (sonnet), source-trace (sonnet)
+  Live read: none | cluster-diag on context <cluster_context> (API <url>)
   Dynamic (needs approval): none
   → Proceed?
 ```
+
+The `Live read` line names the context and API server (`oc config current-context`, `oc whoami --show-server`), never "current" — approving it is cluster-diag's gate.
 
 Once the human approves (or amends), go to step 3.
 
 ### 3. Fan out the static stages
 
-Launch the approved static stages simultaneously as background subagents (`Agent` / `invoke_subagent`), each with the stdout of:
+Launch the approved static stages (and `cluster-diag`) simultaneously as background subagents (`Agent` / `invoke_subagent`), each with the stdout of:
 
 ```bash
 python3 <skill-dir>/scripts/pipeline.py brief cases/<id> <stage> [--append <file> ...]
@@ -190,10 +196,7 @@ If the pipeline has a dynamic stage:
 2. Approved → launch `lab-verify`, after `findings/iac-author.md` exists when `iac-author` is composed (`brief … lab-verify` refuses until both hold).
 3. Rejected → skip; pass to `synthesize` as a gap.
 
-If `iac-author` has `status: failed` or unresolved `TODO(iac-author)` markers, do not launch `lab-verify`. Route each marker by who can close it:
-- *Provider argument, module version, lint finding* → send back to `iac-author`.
-- *Cloud-service semantics* (required regardless of provider schema) → step-5a supplement or `doc-search` (never `iac-author`, which has no cloud-doc tools).
-- *Live-cluster or real-credential question* → `lab-verify` in the approved window, if the marker names the probe command.
+If `iac-author` has `status: failed` or unresolved `TODO(iac-author)` markers, do not launch `lab-verify`. Route each marker by who can close it: *provider argument, module version, lint finding* → `iac-author`; *cloud-service semantics* → step-5a supplement or `doc-search` (`iac-author` has no cloud-doc tools); *live-cluster or real-credential question* → `lab-verify` in the approved window, if the marker names the probe command.
 
 ### 5. Fan in (collect) — and gap-driven follow-up
 
@@ -212,6 +215,7 @@ Brief each hop from the stage whose gap it closes (`brief cases/<id> <stage> --a
 | GitHub PR/issue/commit referenced but not investigated, or `release_diff` range handed off | github-trace |
 | source-trace `partial` because casket lacks the add-on product's minor (e.g. RHOAI: one minor per OCP mount) | github-trace on `red-hat-data-services/<repo>` branch `rhoai-X.Y`, pinned to a tag or SHA |
 | Jira ticket (RHEL-/OCPBUGS-/CNV-…) referenced but not opened | jira-trace |
+| Upstream kernel SHA, `Fixes:` tag or LKML Message-ID unchecked; stable-backport question | lore-trace |
 | casket phase/layer "unexplored (reason: ...)" or symbol/version question from crash-analyze | source-trace |
 | `TODO(iac-author)` marked *service-semantics* | doc-search (or lead step-5a supplement) |
 
@@ -279,13 +283,13 @@ Never read source, search docs, chase PRs/Jira, analyze crashes, write IaC, buil
 ## Inter-stage data format & Evidence chain
 
 - **Findings format**: YAML frontmatter (`stage`, `case`, `date`, `status`, `model`, `tool_calls`, `duration_s`) + `### F<N>:` blocks with `Confidence`, `Basis` (`VERIFIED | REASONED | ASSUMED`), `Type`, `Detail`, `Ref`. Full schema in `references/findings-format.md`.
-- **Evidence chain**: `cases/<id>/chain.jsonl` is an append-only sha256 ledger. Hooks auto-seal tracked writes (`evidence-chain.py`) and deny writes to locked files (`evidence-lock.py`), shell writes to sealed files (`evidence-shell.py`), writes over out-of-band drift (`evidence-drift.py`), and overwrites that drop findings (`findings-truncation.py`). Full semantics in `references/evidence-chain.md`.
+- **Evidence chain**: `cases/<id>/chain.jsonl` is an append-only sha256 ledger; `hooks/evidence-chain.py` auto-seals tracked writes; the `evidence-lock` / `-shell` / `-drift` and `findings-truncation` hooks deny writes that would break it. Full semantics in `references/evidence-chain.md`.
 
 ## Safety (invariant)
 
-- **Static stages are autonomous**; **dynamic stages (`lab-verify`) require human approval** via `review-queue/APPROVE_<id>.md` and run on a disposable lab, never production.
+- **Static stages are autonomous**; **live reads (`cluster-diag`)** never mutate and need only the step-2 approval naming the cluster context; **dynamic stages (`lab-verify`) require human approval** via `review-queue/APPROVE_<id>.md` and run on a disposable lab, never production.
 - **No remediation** (root cause only) and **no guardrail spoofing**.
-- **No secret material or Terraform state in context**: `hooks/secret-safety.py` blocks bulk secret dumps (`oc/kubectl get secret -o yaml|json`, `oc extract secret`, `aws secretsmanager get-secret-value`) and AWS support-case writes. Never read `terraform.tfstate`.
+- **No secret material or Terraform state in context**: `hooks/secret-safety.py` denies bulk secret dumps and AWS support-case writes in Bash; `hooks/mcp-boundary.py` denies Secret/kubeconfig reads and mutating MCP tools. Never read `terraform.tfstate`.
 - **Provisioning happens only in `lab-verify`** post-approval via explicit Bash commands logged in `audit/`.
 - **Parallelism cap: 4 stages.** Keep vmcore/debuginfo and any scratch files under `cases/<id>/`, never `/tmp`.
 
@@ -297,23 +301,19 @@ Never read source, search docs, chase PRs/Jira, analyze crashes, write IaC, buil
 | source-trace | sonnet | Symbol tracing and diff extraction |
 | github-trace | sonnet | PR/issue reading and link following |
 | jira-trace | sonnet | Ticket reading and link following |
+| lore-trace | sonnet | Mailing-list search and thread reading |
+| cluster-diag | sonnet | Read-only API/metric queries |
 | crash-analyze | inherit | Heavy reasoning — the session's model: Opus from an Opus session, Sonnet where only Sonnet exists (e.g., Vertex AI) |
 | iac-author | sonnet | Registry lookup and templating against a documented schema |
 | lab-verify | inherit | Heavy reasoning — as crash-analyze |
 | synthesize | inherit | Heavy reasoning — contradiction resolution, hypothesis ranking |
 | localize | sonnet | Translation against a fixed anchor map and prosecheck |
 
-Light stages are pinned to `sonnet` so an Opus lead session does not run search, tracing and translation on Opus; the heavy-reasoning stages `inherit` the session's model so they get Opus when it is there and still run where only Sonnet is (`opus` / `sonnet` / `haiku` / `inherit` are family aliases; versioned IDs are rejected by `validate.py`). On Antigravity, `scripts/sync-agy-agents.py` rewrites `model:` to `pro` or `inherit`, since Antigravity does not resolve Claude family aliases. **The model that actually ran is recorded in each findings file's `model:` frontmatter key and surfaced in the report's Execution Metadata.** Under budget pressure (lower effort → hold cases → reduce parallelism) or on refusal (record it, step down model tiers, or escalate to `NEEDS_HUMAN_*`), record any model substitution in `cases/<id>/audit/`.
+Light stages use `sonnet`; heavy-reasoning stages use `inherit` (Opus when available, Sonnet otherwise; family aliases only, versioned IDs rejected by `validate.py`). On Antigravity, `scripts/sync-agy-agents.py` maps `model:` to `pro` or `inherit`. **Each findings file records the resolved `model:` that actually ran** (surfaced in Execution Metadata); record any budget/refusal substitution in `cases/<id>/audit/`.
 
 ## Failure handling, Escalation & Learning loop
 
 - **Failure handling**: a failed stage gets `status: failed` and an `audit/` note, never blocks other stages, and becomes `NEEDS_HUMAN_*` if the gap is critical. Batch accumulated `NEEDS_HUMAN_*` files into `review-queue/CONSULT_<date>.md`.
 - **Learning loop (`janus-lessons`)**: project-local lessons in `.claude/skills/janus-lessons/SKILL.md` (`.agents/skills/…` in Antigravity); create on first case if absent, `--append` relevant entries into briefs, and add `- <symptom> → <wrong move> → <correct move> [case: <project>/<id>]` entries at case close only with human approval. `self-improver` (every 10 `verdict.md` files or weekly) proposes promoting lessons seen in `≥2` cases via `review-queue/IMPROVE_*`.
-- **Reference assets (`ocp-triage-heuristics`)**: read-only OpenShift SRE reference at `skills/ocp-triage-heuristics/SKILL.md`, appended into briefs for OpenShift cases (🔍 DIAGNOSTIC read-only; ⚠️ REMEDIATION report-only).
-- **MCP dependencies**: see step 1 and `references/mcp-dependencies.md`.
-
-## Antigravity host notes (`agy`)
-
-- **Subagent tools, models, and Orchestrator (Argon)**: agents declare Claude Code tool names and family aliases (`sonnet` / `inherit`), so before running on Antigravity run `python3 scripts/sync-agy-agents.py`. It generates `.agents/agents/` overrides (`model: pro` heavy, `inherit` light) and `.agents/rules/janus-orchestrator.md` from `plugins/janus/rules/AGENTS.md` (Planner/Executor split, `invoke_subagent` `Model` table).
-- **Phase 2 as a `run_workflow`**: `scripts/agy_pipeline_workflow.py` (parallel static stages → `status` → `freeze` → `synthesize` → `localize` → `gates.py`; hands back on outstanding stages, lint FAIL, or listed Gaps). See `references/pipeline-cli.md`.
-- **Quota / mid-stage recovery**: if a subagent stops mid-stage (e.g. `429 RESOURCE_EXHAUSTED` after its MCP queries), relaunch it (same `brief`, not charged) with the stopped subagent's `transcript.jsonl` path so it writes and lints its file without repeating MCP calls.
+- **Reference assets (`ocp-triage-heuristics`)**: read-only OpenShift SRE reference at `skills/ocp-triage-heuristics/SKILL.md`, appended into briefs for OpenShift cases (always for `cluster-diag`; 🔍 DIAGNOSTIC read-only, ⚠️ REMEDIATION report-only).
+- **Antigravity (`agy`)**: read `references/antigravity-host.md` before step 3 (agent overrides, Orchestrator split, quota recovery); Phase 2 `run_workflow` (`scripts/agy_pipeline_workflow.py`) is documented in `references/pipeline-cli.md`.

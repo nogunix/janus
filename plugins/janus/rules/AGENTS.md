@@ -6,7 +6,7 @@ When running JANUS under Google Antigravity (`agy`) with **Orchestrator (Argon)*
 
 ### Phase 1 — Intake & Pipeline Presentation (Steps 1–2)
 - **Planner (Argon)**: Derives `case.yaml` fields (`id`, `mode`, `tracks`, `version_scope`, `report_language`, `objectives`, and `theme` or `artifacts`), checks connected MCP servers, determines pipeline composition, and calls `exit_plan_mode` with the exact `case.yaml` content and pipeline summary.
-- **Executor**: Creates the case with `python3 plugins/janus/skills/janus/scripts/pipeline.py init <id> --mode … --tracks … [--objective …] [--max-stage-runs N] [--max-depth N]` (writes and seals `case.yaml`, runs `caselint.py`; for a hand-written `case.yaml`, run `caselint.py cases/<id>`), presents the pipeline summary (`→ Proceed?`), and ends the turn to wait for user approval.
+- **Executor**: Creates the case with `python3 plugins/janus/skills/janus/scripts/pipeline.py init <id> --mode … --tracks … [--objective …] [--max-stage-runs N] [--max-depth N]` (writes and seals `case.yaml`, runs `caselint.py`; for a hand-written `case.yaml`, run `caselint.py cases/<id>`), presents the pipeline summary (`→ Proceed?`, naming the `cluster_context` and API server on the `Live read` line when `cluster-diag` is composed), and ends the turn to wait for user approval.
 
 ### Phase 2 — Static Fan-out, Fan-in Digest & Synthesis (Steps 3–6)
 - **Planner (Argon)**: Once the user approves the pipeline, chooses the stages and the lead additions each brief needs (relevant `janus-lessons`, `ocp-triage-heuristics`) and calls `exit_plan_mode`. Briefs themselves are rendered by `pipeline.py brief cases/<id> <stage> [--append <file>]` (verbatim Stage contract, resolved paths, platform references, `audit/anchor-map.tsv` for synthesize/localize), never hand-assembled.
@@ -15,7 +15,7 @@ When running JANUS under Google Antigravity (`agy`) with **Orchestrator (Argon)*
   2. On wakeup, runs `pipeline.py status cases/<id>` (exit `0` = every briefed stage has its findings file, `3` = outstanding, `1` = lint FAIL). It prints the `findings.py digest` and the remaining budget. Wait for outstanding stages, or treat a stage silent well past its expected duration as failed (`pipeline.py freeze cases/<id> --failed <stage> --reason "<why>"`).
   3. Hands back (`enter_plan_mode` / `[plan review]`) to Planner if:
      - `iac-author` completed and `lab-verify` is in the pipeline with human approval still pending (i.e. `review-queue/APPROVE_<id>.md` is not yet approved and `lab-verify` has not run — Step 4 dynamic stage approval gate; after an approved `lab-verify` run completes, proceed to synthesis), OR
-     - the digest reveals stage failures, `lint FAIL`, or gap signals (`github-trace`, `jira-trace`, `source-trace`, supplemental searches) requiring judgment (Step 5).
+     - the digest reveals stage failures, `lint FAIL`, or gap signals (`github-trace`, `jira-trace`, `lore-trace`, `source-trace`, supplemental searches) requiring judgment (Step 5).
   4. Otherwise runs `pipeline.py freeze cases/<id>` (lint, `chain.py verify`, `audit/anchor-map.tsv`, `chain.py seal`, `chain.py lock`), invokes `synthesize` (`Model: "pro"`) and then `localize` (`Model: "inherit"`, when `report_language` ≠ `en`) with their `pipeline.py brief` output, runs `python3 plugins/janus/skills/janus/scripts/gates.py cases/<id>`, and hands back (`enter_plan_mode`) to Planner for Step 7 judgment review.
 
 ### Budgeted convergence loop (Step 5, Planner's call)
@@ -41,6 +41,8 @@ Pass the `Model` argument explicitly when invoking stages via `invoke_subagent` 
 | `source-trace` | `"inherit"` | Fast Executor tier for casket-mcp tracing and diffing |
 | `github-trace` | `"inherit"` | Fast Executor tier for GitHub PR/issue reading |
 | `jira-trace` | `"inherit"` | Fast Executor tier for Jira ticket reading |
+| `lore-trace` | `"inherit"` | Fast Executor tier for kernel mailing-list search and thread reading |
+| `cluster-diag` | `"inherit"` | Fast Executor tier for read-only live cluster queries |
 | `crash-analyze` | `"pro"` | Heavy reasoning for vmcore/coredump forensics |
 | `iac-author` | `"inherit"` | Fast Executor tier for registry lookup and IaC templating |
 | `lab-verify` | `"pro"` | Heavy reasoning for live cluster verification and tracing |

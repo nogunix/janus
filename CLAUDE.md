@@ -72,7 +72,7 @@ python3 plugins/janus/skills/janus/scripts/versioncheck.py cases/<id>
 top-level docs actually ship.
 
 This matters constantly: `.claude/agents/` holds ~20 agent files from the
-local install and full-history branch, while **only the 11 files in
+local install and full-history branch, while **only the 13 files in
 `plugins/janus/agents/` are the plugin**. Editing `.claude/agents/*.md`
 changes nothing that ships. Same for `.claude/skills/janus-lessons/` —
 that is deliberately project-local (plugin updates must never overwrite
@@ -95,9 +95,18 @@ each other — they are connected only by files on disk.
   lead treats the file on disk — not the message — as the completion
   signal. A universal finding format (YAML frontmatter + `F<N>:` blocks
   with Confidence/Basis/Ref) is what makes stages composable.
-- **github-trace and jira-trace are conditional follow-ups**, launched at
-  fan-in when another stage surfaces a PR/issue or Jira key it cannot
-  open. Include them up front only if the case question itself names one.
+- **github-trace, jira-trace and lore-trace are conditional follow-ups**,
+  launched at fan-in when another stage surfaces a PR/issue, Jira key, or
+  upstream kernel commit / LKML thread it cannot open. Include them up
+  front only if the case question itself names one.
+- **cluster-diag is a live read, not a dynamic stage.** It queries a real
+  cluster through openshift-mcp, so it runs only from the `cluster` track
+  on the `cluster_context` the human approves at step 2 (`caselint.py`
+  fails a `cluster` track without one). It never mutates: grants on the
+  OpenShift server are allowlisted by `validate_cluster_read_grants()`
+  (which also bars `configuration_view` everywhere), and
+  `hooks/mcp-boundary.py` denies kubeconfig/Secret reads and mutating
+  tools at call time. `APPROVE_<id>.md` stays lab-verify's.
 - **source-trace is opportunistic** — casket-mcp
   ([ocp-source-collector](https://github.com/nogunix/ocp-source-collector))
   is environment-specific, so not every install has it. Its absence is
