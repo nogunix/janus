@@ -195,21 +195,29 @@ stay usable. Preserve that property when touching them.
 
 ## Conventions
 
-- **Reusable knowledge is inlined into agents on purpose** — okp-mcp
-  mechanics, for instance, live both in `skills/okp-doc-search/SKILL.md`
-  and in `agents/doc-search.md`, and the pipeline stage reads the *agent*.
-  Fixing only the skill does not reach the pipeline (that was 0.20.1 →
-  0.20.2). `validate.py` now treats the skill's doc_id table as the source
-  of truth and fails when the agent lacks a format from it, plus rejects a
-  list of retired okp-mcp claims across all agents, skills and skill
-  references.
-  The one deliberate exception is doc-search's **platform layers**: the
-  mslearn (ARO/Azure) and AWS-server (ROSA/AWS, GPU labs) mechanics live in
-  `skills/janus/references/doc-search-{azure,aws}.md`, and the lead passes
-  their absolute path in the doc-search brief only when the case touches
-  that platform. The agent keeps a stub naming both files plus a Glob
-  fallback, so the knowledge still reaches the stage — it just is not paid
-  for on cases that never touch a cloud layer.
+- **Tool mechanics live in on-demand playbooks; agents keep an index.**
+  Stage prompts carry their role, I/O contract, reasoning loop, Basis
+  rules and gate rules inline; tool-specific mechanics sit in
+  `skills/janus/references/` — `playbook-okp.md` (okp-mcp),
+  `playbook-rh-security.md` (rh-security-mcp / rh-api-mcp / rh-docs),
+  `playbook-casket.md` (casket queries, NVR/SHA pinning),
+  `doc-search-{azure,aws}.md` (platform layers), and synthesize's
+  `report-template-{artifact,theme}.md` + `report-revision.md`. Each agent
+  has a table naming its files and the moment to read them;
+  `pipeline.py brief` passes their absolute paths (`STAGE_PLAYBOOKS`, the
+  platform detector, and the `mode:` template for synthesize), and the
+  agent falls back to `<skill-dir>/references/` or a Glob. **A rule an
+  agent must apply on every run (Basis semantics, pinning, quoting, gate
+  sub-codes, `model:` recording) stays in the agent** — only mechanics
+  move. okp-mcp has exactly one home: `playbook-okp.md`, which both
+  `agents/doc-search.md` and `skills/okp-doc-search/SKILL.md` point at
+  (the 0.20.1 → 0.20.2 drift came from two copies). `validate.py`'s
+  `validate_okp_doc_id_sync()` fails when the playbook's doc_id table
+  loses a row or the errata/CVE bare-`/` form, when either reader stops
+  citing it, or when any other prompt carries a doc_id format again —
+  plus it rejects a list of retired okp-mcp claims everywhere.
+  `validate_report_templates()` checks both templates against
+  `reportlint.py`'s section and Execution Metadata lists.
 - **`validate.py` enforces SKILL.md ↔ `agents/` sync**: a stage named in
   SKILL.md must have `agents/<stage>.md`, and every agent file must be
   mentioned in SKILL.md. Adding or removing a stage is a multi-file change
@@ -222,10 +230,12 @@ stay usable. Preserve that property when touching them.
   that SKILL.md names with the moment to read them. The same holds for
   every plugin skill (gslides splits its spec, escape hatches and
   gotchas into `skills/gslides/references/`). `validate.py`'s
-  `validate_skill_references()` checks each skill: it fails on a named
-  file that is missing or a reference file its SKILL.md never names. A
-  backticked `references/…` path resolves against the skill it is
-  written in, so cite another skill's file as `gslides/references/…`.
+  `validate_skill_references()` checks every SKILL.md and every
+  `agents/*.md`: it fails on a named file that is missing, or a reference
+  file that no SKILL.md and no agent names (a citation from another
+  reference file does not count). A backticked `references/…` path
+  resolves against the skill it is written in — the janus skill for
+  agents — so cite another skill's file as `gslides/references/…`.
   The roster and Model strategy tables must stay in the janus SKILL.md —
   `validate.py` parses them there.
 - **Versioning**: bump `plugins/janus/.claude-plugin/plugin.json` and

@@ -2218,6 +2218,14 @@ def test_pipeline():
               "pipeline brief: the Stage contract is copied verbatim")
         check(str(pl.REFERENCES / "doc-search-aws.md") in brief and "doc-search-azure" not in brief,
               "pipeline brief: a ROSA case gets the AWS platform reference only")
+        check(all(str(pl.REFERENCES / f) in brief
+                  for f in ("playbook-okp.md", "playbook-rh-security.md"))
+              and "playbook-casket" not in brief,
+              "pipeline brief: doc-search gets its own tool playbooks, not another stage's")
+        check(all((pl.REFERENCES / f).is_file()
+                  for refs in pl.STAGE_PLAYBOOKS.values() for f, _ in refs)
+              and all((pl.REFERENCES / f"report-template-{m}.md").is_file() for m in pl.REPORT_MODES),
+              "pipeline: every playbook and report template a brief can name exists")
         rc, out = run("brief", case, "synthesize")
         check(rc == 1 and "freeze" in out, "pipeline brief: synthesize is refused before freeze")
 
@@ -2232,7 +2240,10 @@ def test_pipeline():
               "pipeline freeze: refuses while an active stage has no findings file")
 
         (case / "findings" / "doc-search.md").write_text(PIPE_FINDINGS.format(stage="doc-search", cid="P1"))
-        run("brief", case, "source-trace")
+        rc, out = run("brief", case, "source-trace")
+        check(rc == 0 and str(pl.REFERENCES / "playbook-casket.md") in out
+              and "playbook-okp" not in out,
+              "pipeline brief: source-trace gets the casket playbook")
         rc, _ = run("brief", case, "jira-trace", "--after", "source-trace")
         jira = [r for r in pl.runs(case) if r["stage"] == "jira-trace"]
         check(rc == 0 and jira and jira[0]["depth"] == 2 and jira[0]["after"] == "source-trace",
@@ -2267,6 +2278,15 @@ def test_pipeline():
         check(rc == 0 and str(case.resolve() / "audit" / "anchor-map.tsv") in out
               and "reportlint.py" in out and "Stage contract:" not in out,
               "pipeline brief: synthesize gets the anchor-map path and its own checks")
+        check(str(pl.REFERENCES / "report-template-theme.md") in out
+              and "report-template-artifact" not in out
+              and str(pl.REFERENCES / "report-revision.md") in out,
+              "pipeline brief: synthesize gets only the report template matching mode: theme")
+        art = pl.render_brief(case, {"mode": "artifact"},
+                              {"stage": "synthesize", "output": "results/synthesis.md", "depth": 1})
+        check(str(pl.REFERENCES / "report-template-artifact.md") in art
+              and "report-template-theme" not in art,
+              "pipeline brief: an artifact case's synthesize gets only the artifact template")
         check(not chain.verify(case)[0], "pipeline brief: a post-freeze brief does not fight the chain")
 
         rc, out = run("handoff", case, "--status", "done")

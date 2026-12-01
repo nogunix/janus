@@ -185,20 +185,103 @@ def validate_pipeline_stage_sync(plugin_dir: Path) -> None:
             error(f"agents/{agent}.md is never mentioned in SKILL.md")
 
 
+OWN_REF_RE = re.compile(r"`(references/[\w.-]+\.md)`")
+CROSS_REF_RE = re.compile(r"`(?:\.\./)?([a-z0-9-]+)/(references/[\w.-]+\.md)`")
+# Agents belong to no skill directory; a bare `references/…` path in an
+# agent prompt resolves against the janus skill, whose briefs carry them.
+AGENT_REF_SKILL = "janus"
+
+
+def cited_references(text: str, own_skill: str) -> set[tuple[str, str]]:
+    """(skill, 'references/<file>.md') pairs a prompt names in backticks.
+    `references/x.md` resolves against `own_skill`; `<skill>/references/x.md`
+    (optionally `../<skill>/…`) names another skill's file."""
+    pairs = {(own_skill, ref) for ref in OWN_REF_RE.findall(text)}
+    pairs |= {(skill, ref) for skill, ref in CROSS_REF_RE.findall(text)}
+    return pairs
+
+
 def validate_skill_references(plugin_dir: Path) -> None:
-    """A SKILL.md loads its reference files on demand, by path. A path that
-    resolves to nothing is a section the skill silently never reads; a
-    reference its SKILL.md never names is one it never knows to read."""
-    for skill_md in sorted((plugin_dir / "skills").glob("*/SKILL.md")):
-        skill_dir = skill_md.parent
-        text = skill_md.read_text()
-        named = set(re.findall(r"`(references/[\w.-]+\.md)`", text))
-        for ref in sorted(named):
-            if not (skill_dir / ref).exists():
-                error(f"{rel(skill_md)} names missing reference file: {ref}")
-        for ref_md in sorted((skill_dir / "references").glob("*.md")):
-            if f"references/{ref_md.name}" not in named:
-                error(f"{rel(ref_md)} is never named in {rel(skill_md)}, so it is never read")
+    """Skills and agents load reference files on demand, by path. A path
+    that resolves to nothing is a section the prompt silently never reads;
+    a reference no SKILL.md and no agent names is one nobody knows to read.
+    Reference files may cite each other, but that does not make one
+    reachable: only a SKILL.md or an agent prompt is ever loaded first."""
+    skills = plugin_dir / "skills"
+    readers: list[tuple[Path, str]] = [
+        (md, md.parent.name) for md in sorted(skills.glob("*/SKILL.md"))
+    ]
+    readers += [(md, AGENT_REF_SKILL) for md in sorted(plugin_dir.glob("agents/*.md"))]
+    cited: set[tuple[str, str]] = set()
+    for md, own in readers:
+        for skill, ref in sorted(cited_references(md.read_text(), own)):
+            cited.add((skill, ref))
+            if not (skills / skill / ref).exists():
+                shown = ref if skill == own else f"{skill}/{ref}"
+                error(f"{rel(md)} names missing reference file: {shown}")
+    for ref_md in sorted(skills.glob("*/references/*.md")):
+        own = ref_md.parent.parent.name
+        for skill, ref in sorted(cited_references(ref_md.read_text(), own)):
+            if not (skills / skill / ref).exists():
+                error(f"{rel(ref_md)} names missing reference file: {ref}")
+        if (own, f"references/{ref_md.name}") not in cited:
+            error(
+                f"{rel(ref_md)} is never named by a SKILL.md or an agent prompt, "
+                "so it is never read"
+            )
+
+
+# reportlint.py checks the report against these templates by section and
+# row name; a template that drifts from reportlint's lists teaches
+# synthesize to write a report that FAILs C2/section on every case.
+REPORT_TEMPLATES = ("artifact", "theme")
+
+
+def validate_report_templates(plugin_dir: Path) -> None:
+    """Each mode's report template must carry every section and Execution
+    Metadata row reportlint.py requires for that mode, and synthesize must
+    name both (it reads only the one matching case.yaml's mode)."""
+    import importlib.util
+
+    scripts = plugin_dir / "skills" / "janus" / "scripts"
+    refs = plugin_dir / "skills" / "janus" / "references"
+    spec = importlib.util.spec_from_file_location("reportlint", scripts / "reportlint.py")
+    if spec is None or spec.loader is None:
+        error(f"Could not load {rel(scripts / 'reportlint.py')}")
+        return
+    rl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rl)
+    synth = plugin_dir / "agents" / "synthesize.md"
+    synth_text = synth.read_text() if synth.exists() else ""
+    for mode in REPORT_TEMPLATES:
+        tpl = refs / f"report-template-{mode}.md"
+        if f"`references/{tpl.name}`" not in synth_text:
+            error(f"{rel(synth)} does not name `references/{tpl.name}`")
+        if not tpl.exists():
+            error(f"Missing report template: {rel(tpl)}")
+            continue
+        blocks = re.findall(r"^```markdown\n(.*?)^```", tpl.read_text(), re.S | re.M)
+        if not blocks:
+            error(f"No ```markdown skeleton in {rel(tpl)}")
+            continue
+        skeleton = "\n".join(blocks)
+        headings = {
+            m.group(1).strip().lower()
+            for m in re.finditer(r"^##\s+(.+?)\s*$", skeleton, re.M)
+        }
+        wanted = list(rl.COMMON_SECTIONS)
+        if mode == "artifact":
+            wanted += list(rl.ARTIFACT_SECTIONS)
+        for section in wanted:
+            if not any(section.lower() in h for h in headings):
+                error(f"{rel(tpl)} skeleton lacks the '## {section}' section reportlint.py requires")
+        rows = {
+            c.strip().lower()
+            for c in re.findall(r"^\|\s*([^|]+?)\s*\|", skeleton, re.M)
+        }
+        for metric in rl.METRICS:
+            if metric not in rows:
+                error(f"{rel(tpl)} skeleton lacks the Execution Metadata row '{metric}'")
 
 
 # Prose in README and plugin.json spells its counts as words.
@@ -609,34 +692,56 @@ def validate_tool_grants(plugin_dir: Path) -> None:
                 error(f"{rel(agent_md)} grants '{tool}' — {why}")
 
 
-def validate_okp_doc_id_sync(plugin_dir: Path) -> None:
-    """okp-mcp mechanics live in two places by design: the okp-doc-search
-    skill and the copy inlined in agents/doc-search.md, which is what the
-    pipeline stage actually reads. 0.20.1 fixed the skill alone and left the
-    stage on the old rules, so treat the skill's doc_id table as the source
-    of truth and require every format in it to appear in the agent too."""
-    skill_md = plugin_dir / "skills" / "okp-doc-search" / "SKILL.md"
-    agent_md = plugin_dir / "agents" / "doc-search.md"
-    if not skill_md.exists() or not agent_md.exists():
-        return
-    agent_text = agent_md.read_text()
+OKP_PLAYBOOK = "references/playbook-okp.md"
+OKP_READERS = ("agents/doc-search.md", "skills/okp-doc-search/SKILL.md")
 
+
+def validate_okp_doc_id_sync(plugin_dir: Path) -> None:
+    """okp-mcp mechanics have one home: skills/janus/references/playbook-okp.md.
+    0.20.1 fixed the okp-doc-search skill alone and left the doc-search
+    stage on the old rules, because each carried its own copy. Both now
+    point at the playbook instead, so this check enforces the single source:
+    the playbook carries the doc_id table (errata and CVE in their bare-'/'
+    form), both readers cite it, and no other prompt grows a copy back."""
+    playbook = plugin_dir / "skills" / "janus" / OKP_PLAYBOOK
+    if not playbook.exists():
+        error(f"Missing okp-mcp playbook: {rel(playbook)}")
+        return
     # Rows of the doc_id table: | <type> | `<format>` | `<example>` |
-    formats = re.findall(
-        r"^\|[^|]+\|\s*`(/[^`]+)`\s*\|", skill_md.read_text(), re.M
-    )
-    if not formats:
-        error(f"No doc_id formats parsed from {rel(skill_md)}")
-    for fmt in formats:
-        # Anchor the match: a bare substring test would accept the agent
-        # carrying '/errata/{RHSA-YYYY:NNNNN}/index.html', which is the
-        # regression this check exists to catch.
-        if not re.search(re.escape(fmt) + r"(?![\w/.-])", agent_text):
+    rows = {
+        kind.strip().lower(): fmt
+        for kind, fmt in re.findall(
+            r"^\|([^|]+)\|\s*`(/[^`]+)`\s*\|", playbook.read_text(), re.M
+        )
+    }
+    for kind in ("solutions", "articles", "documentation", "errata", "cve"):
+        if kind not in rows:
+            error(f"doc_id table in {rel(playbook)} has no '{kind}' row")
+    for kind in ("errata", "cve"):
+        if kind in rows and not rows[kind].endswith("}/"):
             error(
-                f"doc_id format '{fmt}' documented in {rel(skill_md)} is "
-                f"missing from {rel(agent_md)} — the pipeline stage reads the "
-                f"agent, so both must carry it"
+                f"doc_id format for {kind} in {rel(playbook)} is {rows[kind]!r} — "
+                "errata and CVE doc_ids end in a bare '/', never '/index.html'"
             )
+    for reader in OKP_READERS:
+        md = plugin_dir / reader
+        if md.exists() and OKP_PLAYBOOK not in md.read_text():
+            error(f"{rel(md)} does not point at {OKP_PLAYBOOK}, the okp-mcp source of truth")
+    for md in (
+        sorted(plugin_dir.glob("agents/*.md"))
+        + sorted(plugin_dir.glob("skills/*/SKILL.md"))
+        + sorted(plugin_dir.glob("skills/*/references/*.md"))
+    ):
+        if md == playbook:
+            continue
+        text = md.read_text()
+        for fmt in sorted(set(rows.values())):
+            # A prefix test, so '/errata/{…}/index.html' counts as a copy too.
+            if fmt in text:
+                error(
+                    f"{rel(md)} carries the okp-mcp doc_id format '{fmt}' — keep "
+                    f"okp-mcp mechanics in {OKP_PLAYBOOK} only and cite it"
+                )
 
     # Claims disproved against a live corpus on 2026-07-30 (see CHANGELOG
     # 0.20.1/0.20.2). Re-introducing any of them silently breaks retrieval.
@@ -730,6 +835,7 @@ def main() -> int:
         validate_hooks(plugin_dir)
         validate_pipeline_stage_sync(plugin_dir)
         validate_skill_references(plugin_dir)
+        validate_report_templates(plugin_dir)
         validate_model_sync(plugin_dir)
         validate_model_aliases(plugin_dir)
         validate_tool_grants(plugin_dir)
