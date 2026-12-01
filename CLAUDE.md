@@ -23,7 +23,7 @@ Both are stdlib-only and offline (no network, no MCP servers).
 `selftest.py` has no test filter. To run one test function in isolation
 (`test_chain`, `test_lock`, `test_quotecheck`, `test_urlcheck`,
 `test_versioncheck`, `test_linkcheck`, `test_anchors`, `test_prosecheck`,
-`test_gates`, `test_findings`, `test_gslides`, `test_jpfont`):
+`test_gates`, `test_findings`, `test_gslides`, `test_jpfont`, `test_pipeline`):
 
 ```bash
 python3 -c "
@@ -36,9 +36,21 @@ m.test_chain(); print('failures:', m.failures)
 
 The integrity scripts are also CLIs, run against a case directory
 (`gates.py` runs all seven step-7 checks in one call and prints only what
-is not a clean pass; `caselint.py` runs at intake, before any stage):
+is not a clean pass; `caselint.py` runs at intake, before any stage).
+`pipeline.py` wraps the lead's mechanical steps around them — case
+creation, deterministic stage briefs (into `audit/briefs/`), the
+stage-run budget (`max_stage_runs` / `max_depth` in `case.yaml`), the
+fan-in freeze that writes `audit/anchor-map.tsv`, and the handoff close;
+`agy_pipeline_workflow.py` is the same Phase 2 as an Antigravity
+`run_workflow` template:
 
 ```bash
+python3 plugins/janus/skills/janus/scripts/pipeline.py init <id> --mode theme|artifact [--theme ...] [--tracks a,b]
+python3 plugins/janus/skills/janus/scripts/pipeline.py brief cases/<id> <stage> [--after P | --supplement-of P] [--append FILE]
+python3 plugins/janus/skills/janus/scripts/pipeline.py status cases/<id> [--json]
+python3 plugins/janus/skills/janus/scripts/pipeline.py freeze cases/<id> [--failed STAGE --reason TEXT]
+python3 plugins/janus/skills/janus/scripts/pipeline.py handoff cases/<id> --status done|needs_human
+python3 plugins/janus/skills/janus/scripts/agy_pipeline_workflow.py cases/<id> --stages a,b [--dry-run]
 python3 plugins/janus/skills/janus/scripts/caselint.py cases/<id>
 python3 plugins/janus/skills/janus/scripts/gates.py cases/<id> [--skip urlcheck] [--verbose]
 python3 plugins/janus/skills/janus/scripts/reportlint.py cases/<id> [report.md]
@@ -114,11 +126,13 @@ each other — they are connected only by files on disk.
   human-gated proposals into `review-queue/`. Both are advisory —
   upstream-adviser never opens an issue or PR itself.
 
-Model assignment: light stages are `sonnet`; crash-analyze and lab-verify
+Model assignment: light stages (including localize) are `sonnet`;
+crash-analyze, lab-verify, synthesize, self-improver and upstream-adviser
 are `inherit`, so they run on the session's model (Opus when the lead is
 Opus, Sonnet in Sonnet-only environments such as Vertex AI). Antigravity
 does not resolve family aliases, so `scripts/sync-agy-agents.py` rewrites
-every generated override to `model: inherit`. Each findings file records
+each generated override to `model: pro` (its `PRO_AGENTS`) or
+`model: inherit`. Each findings file records
 the resolved model that actually ran (`model:`); see the Model strategy
 table in `SKILL.md` before changing it. Assignments name a **family alias**
 (`opus` / `sonnet` / `haiku` / `inherit`), never a versioned ID, so a model
@@ -136,7 +150,9 @@ accidentally removing load-bearing discipline:
   evidence. A HIGH-confidence hypothesis needs a VERIFIED finding behind it.
 - **Two judgment gates at handoff** — C1 GROUNDING and C2 COMPLETENESS &
   FIDELITY. Failures go back to synthesize by *sub-code* (`C1/basis`,
-  `C1/url`, `C2/quote-absent`, `C2/version`, …). Sub-codes carry the
+  `C1/url`, `C2/quote-absent`, `C2/version`, …) — except that on a
+  Japanese report `C2/prose` and a translation-only `C1/link`
+  short-circuit to localize without re-running synthesize. Sub-codes carry the
   diagnostic granularity of the seven gates they replaced in 0.17.0 —
   keep them named.
 - **The review loop has to converge.** An agent reviewer and an agent
@@ -160,9 +176,11 @@ accidentally removing load-bearing discipline:
   finding they cite), `urlcheck.py` (dead citations), `versioncheck.py`
   (version-provenance drift), `linkcheck.py` (every local evidence link in
   the report resolves to a real file and anchor — the offline counterpart
-  to urlcheck), and `prosecheck.py` (Japanese report prose via the
-  claude CLI, falling back to textlint — the one check that shells out,
-  so it fails open to a notice when neither is usable).
+  to urlcheck), and `prosecheck.py` (Japanese report prose: four
+  deterministic stdlib rules — style mixing, >120-char sentences, 4+ 読点,
+  half-width katakana — that never touch quotes, code, tables or
+  headings; textlint, if installed, adds the rest of the preset and is
+  silent when absent).
   `caselint.py` sits outside the seven: it runs at intake on `case.yaml`,
   where a wrong value is *accepted* downstream rather than rejected
   (`report_language: jp` composes localize and skips prosecheck).

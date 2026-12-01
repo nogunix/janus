@@ -1,0 +1,75 @@
+# pipeline.py and the Antigravity workflow
+
+Read when a `pipeline.py` subcommand prints `REFUSED`, when you need a
+flag not shown in SKILL.md, or before running Phase 2 on Antigravity.
+The script's docstring is the full reference; this is the working subset.
+
+## Subcommands
+
+| Command | Does | Exit |
+|---|---|---|
+| `init <id> --mode theme\|artifact [--theme T] [--vmcore P] [--coredump P] [--tracks a,b] [--scope OCP=4.20[,4.19]] [--objective O ...] [--related-case ID ...] [--report-language en\|ja] [--max-stage-runs N] [--max-depth N] [--cases-dir cases]` | writes `cases/<id>/case.yaml` plus `artifacts/ audit/ findings/ results/`, seals it, runs `caselint.py`, prints the composition. Refuses an existing `case.yaml`. | caselint's |
+| `brief <case> <stage> [--after P \| --supplement-of P [--source TAG]] [--platform azure\|aws\|none] [--append FILE ...]` | prints the brief and writes it to `audit/briefs/<output-stem>.md` | 0, or 1 refused |
+| `status <case> [--json]` | briefed stages vs `findings/` on disk, never-launched composed stages, budget, VERIFIED findings, objectives, `findings.py digest` | 0 complete, 3 outstanding, 1 lint FAIL |
+| `freeze <case> [--failed STAGE ... --reason TEXT]` | missing-file check → `findings.py lint` → `chain.py verify` → `audit/anchor-map.tsv` → `chain.py seal` → `chain.py lock` | 0, or 1 refused (nothing sealed or locked) |
+| `handoff <case> --status done\|needs_human [--skip CHECK ...]` | requires `review-queue/{DONE,NEEDS_HUMAN}_<id>.md`; for `done` also `gates.py` exit 0 and no `sendback.py` ESCALATE; then `chain.py close` | close's, or 1 refused |
+
+## Budget accounting
+
+- A **run** is one investigation-stage brief with a new output file.
+  Re-briefing the same output (resumed stage, quota recovery, synthesize
+  send-back) is a relaunch and is not charged. `synthesize` and
+  `localize` are never charged.
+- **Depth**: a brief with no parent is depth 1. `--after P` and
+  `--supplement-of P` are depth(P) + 1. A parent that was never briefed
+  but has a lead-written `findings/P.md` counts as depth 1.
+- A second run of a stage that already has `findings/<stage>.md` must be
+  a supplement (`--supplement-of`), written to
+  `findings/<parent>-<source>-supplement.md`. The brief names the first
+  free finding block (F20, F30, ...).
+- Limits come from `case.yaml` through `caselint.budget()`, the same
+  function `caselint.py` validates with. Raising a limit is the human's
+  call, made in `case.yaml`.
+
+## Refusals that are not budget
+
+- `lab-verify`: needs `review-queue/APPROVE_<id>*.md` carrying `APPROVED`
+  / `承認済`, and `findings/iac-author.md` on disk if iac-author was briefed.
+- `synthesize`: needs `audit/anchor-map.tsv` (run `freeze` first).
+- `localize`: needs `report_language` ≠ `en` and `results/synthesis-en.md`.
+
+## Files it writes, and the evidence hooks
+
+- `case.yaml` (init only, before any seal exists, then sealed).
+- `audit/briefs/*.md`: a subdirectory, outside the chain's `audit/*` and
+  the fan-in lock, so a post-freeze synthesize brief does not hit
+  `evidence-lock.py`. Each brief opens with a `<!-- pipeline: {...} -->`
+  line; `status` and the budget read only those lines.
+- `audit/anchor-map.tsv`: inside the chain. `freeze` seals it before
+  locking, and on a re-freeze with changed findings it unlocks, rewrites
+  and re-seals it with the reason recorded in the ledger.
+- `audit/stage-failed-<stage>.md` (`freeze --failed`), sealed by the
+  same freeze.
+
+## Antigravity: `agy_pipeline_workflow.py`
+
+`scripts/agy_pipeline_workflow.py` is the Executor's Phase 2 from
+`rules/AGENTS.md` as one `run_workflow` script:
+
+```
+parallel(brief + invoke_subagent per approved static stage, cap 4)
+  -> pipeline.py status --json
+  -> pipeline.py freeze
+  -> brief + invoke synthesize  [-> brief + invoke localize]
+  -> gates.py   (output returned for the Planner's Phase 3)
+```
+
+It hands back (returns `handback`, exit 3 from the CLI) on a refused
+brief, an outstanding stage, a lint FAIL, listed Gaps (follow-ups are the
+Planner's call), or a freeze refusal. After the Planner decides, re-run
+with `--resume` (skip the fan-out) and `--accept-gaps`. Subagent `Model`
+values are read from the rules' Hybrid Subagent Model Table at run time.
+Inside Antigravity the host's `invoke_subagent`, `run_command` and
+`parallel` are used. If your agy build names their keyword arguments
+differently, adjust only the `AgyHost` class. `--dry-run` prints the plan
+anywhere and launches nothing.

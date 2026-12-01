@@ -83,20 +83,24 @@ each one means:
    against C1/link.
 8. `python3 <skill-dir>/scripts/prosecheck.py cases/<id>` — Japanese
    prose quality, and **only when `report_language: ja`**; an English
-   case prints a notice and passes. It checks the report's prose against
-   the ja-technical-writing rules configured in `scripts/textlintrc.json`,
-   leaving quoted evidence, code, tables and headings alone — through the
-   claude / agy CLI first, and textlint when the CLI is absent or the
-   call fails. The CLI backend sends only the first 30,000 characters
-   and warns about the unchecked rest. A FAIL is a readability
-   defect in synthesize's own writing — mixed である/ですます, a sentence
-   past 120 characters, 4+ 読点, 半角ｶﾀｶﾅ: send back **under C2/prose**,
-   quoting the offending line. This is the only check that depends on an
-   external tool, so it fails open in every direction (neither the
-   claude/agy CLI nor textlint usable, preset missing, no report yet) with a
-   notice and exit 0. **A notice means *not checked*, never *passed*** —
-   if a Japanese report matters and you see one, make a backend available
-   rather than treating the silence as a pass.
+   case prints a notice and passes. Four core rules run in pure Python,
+   deterministic and offline, on every install (CI and Antigravity
+   included): である/ですます mixing against the preferred style, a
+   sentence past 120 characters, 4+ 読点 in one sentence, and half-width
+   katakana. Their limits and the preferred style are read from
+   `scripts/textlintrc.json`, so that file stays the single authority.
+   Blockquotes, fenced and indented code, inline code, tables and
+   headings are never checked — quoted evidence must stay verbatim
+   (quotecheck.py), and headings stay English by contract. When the
+   `textlint` binary is on PATH it runs as an optional secondary backend
+   for the rest of the ja-technical-writing preset (doubled 助詞, spacing,
+   …); its findings on the four core rules are dropped as duplicates,
+   its absence is silent, and an installed-but-broken textlint is a
+   warning, never a skip of the core rules. A FAIL is a readability
+   defect in localize's Japanese: send back **under C2/prose**, quoting
+   the offending line. The only notices are "not applicable yet" — no
+   case.yaml, no report, an English case — and **a notice means *not
+   checked*, never *passed***.
 
 Each check's behaviour when it *cannot* decide — and what a notice
 means — is the Fail direction table below; read it before trusting a
@@ -110,7 +114,9 @@ Read `results/synthesis.md` and check it against these two judgment gates
 only a reader can see: whether a claim is anchored at the right strength,
 and whether an identifier survived intact). **A failed gate = send the
 report back to synthesize, naming the sub-code and quoting the offending
-line** — the lead never patches the report itself.
+line** — the lead never patches the report itself. (Exception: on a
+Japanese report, `C2/prose` and translation-only `C1/link` short-circuit
+to localize — see the routing list below.)
 
 | Gate | The one question | Sub-codes (send-back vocabulary) |
 |---|---|---|
@@ -143,7 +149,17 @@ recorded twice, or a cap of three rounds.
   errata URL", not "fix line 84".
 - **Route by where the defect lives**:
   - `report_language: en` → synthesize, on `results/synthesis.md`.
-  - `report_language: ja`, `C2/prose` → localize directly, on `results/synthesis.md`.
+  - `report_language: ja`, `C2/prose` → **short-circuit to localize**, on
+    `results/synthesis.md`; synthesize is not re-run.
+  - `report_language: ja`, `C1/link` whose link resolves in
+    `synthesis-en.md` but not in `synthesis.md` (translation-only: the
+    target or fragment was altered while translating) → **short-circuit
+    to localize** the same way. Run `linkcheck.py` on `synthesis-en.md`
+    to tell the two apart; a link broken in both is synthesize's.
+  - A short-circuit round is still a round: record it with
+    `sendback.py record` like any other, and tell localize to set the
+    report's `Review rounds` figure from `sendback.py status`, since
+    synthesize — which normally updates it — does not run.
   - `report_language: ja`, any other sub-code → synthesize, on
     `results/synthesis-en.md` (quote the English counterpart); then
     localize re-translates only the changed sections.
@@ -163,7 +179,7 @@ three:
 - **closed** — blocks the handoff. Reserved for defects the check can
   prove from what it has in hand.
 - **open** — passes with a notice, because the answer is genuinely
-  unknowable here (no network, no prose backend, nothing sealed yet).
+  unknowable here (no network, nothing sealed yet).
   Air-gapped and minimal installs have to stay usable.
 - **warn** — passes, and hands the lead a judgment call under a named
   sub-code.
@@ -172,7 +188,7 @@ three:
 row below, not only prosecheck: a check that printed a notice has told
 you it declined to answer. Reading that as a pass is the one way this
 table gets silently defeated. If the property matters for the case in
-hand, restore what the check needs — network, a prose backend, a seal — and run
+hand, restore what the check needs — network, a seal — and run
 it again.
 
 | Check | Proves a defect → | Cannot decide → | Note |
@@ -187,7 +203,7 @@ it again.
 | `quotecheck.py` | **closed** — an attributed quote not verbatim in the file it cites (`C2/quote-mismatch`) | **warn** — no attributed quotes at all (`C2/quote-absent` for any evidence-backed report) | Absence of quotes is mechanically indistinguishable from a report that legitimately has none. |
 | `versioncheck.py` | **closed** — a source citation with no version pin anywhere in its Ref: which version was read is unrecoverable | **warn** — crossed or off-scope versions (`C2/version`), and every scope check when no `version_scope` is declared | |
 | `linkcheck.py` | **closed** — a local evidence link resolving to no file or no anchor (`C1/link`) | **never arises** — local resolution is deterministic | The one check with no fail-open path. A report with no local links at all is a warning. |
-| `prosecheck.py` | **closed** — a ja-technical-writing violation in the report's prose (`C2/prose`) | **open in every direction** — neither claude CLI nor textlint usable, preset missing, no report yet; **warn** — a report past 30,000 characters, for the tail the Sonnet backend did not see | The only check that shells out, hence the widest open path. A `report_language` that is neither `en` nor `ja` is *not* one of those directions: localize still translates the report, so gates.py reports an ERROR naming caselint.py rather than a skip that reads like an English case. |
+| `prosecheck.py` | **closed** — a core-rule violation in the report's prose (mixed style, >120-char sentence, 4+ 読点, half-width katakana), or a textlint error when textlint is installed (`C2/prose`) | **open only when not applicable** — no case.yaml, no report yet, an English case. The core rules are pure Python and always run; **warn** — textlint installed but unusable (the core rules still ran) | textlint is optional and silent when absent, so CI and air-gapped installs get a real verdict, not a notice. A `report_language` that is neither `en` nor `ja` is *not* one of those directions: localize still translates the report, so gates.py reports an ERROR naming caselint.py rather than a skip that reads like an English case. |
 | `secret-safety.py` (PreToolUse) | **closed** — denies a matched bulk-secret command | **open by construction** — it stops only the patterns it knows | A known-shape blocklist, not a boundary. Never restructure a command to slip past it. |
 | `evidence-lock.py` (PreToolUse) | **closed** — denies a write to a locked file | **open** — an exception emits no deny and the write proceeds | Backstopped by the filesystem: `chain.py lock` drops the write bits, so the write still fails when the hook does. |
 | `evidence-shell.py` (PreToolUse) | **closed** — denies a shell command that names a sealed evidence file in a write position | **open** — lexical only: a path built at runtime, or any exception, lets the write through | Backstopped by `chain.py verify` (TAMPER) and by `chain.py seal` refusing to re-seal the change without `--accept-change`. |

@@ -1068,11 +1068,99 @@ def test_anchors():
 
 
 def test_prosecheck():
-    """prosecheck shells out to claude (Sonnet) then textlint, neither of
-    which CI has. Every assertion must hold with both backends absent —
-    that is itself the property under test: the check degrades to a notice
-    rather than failing an English case or an offline box."""
+    """The four core rules are pure Python and must give a real verdict
+    here, in CI, with no claude CLI and no textlint. textlint is an
+    optional secondary backend: absent it is silent, broken it warns,
+    and either way the core rules have already run."""
     prose = load("prosecheck")
+    rules = prose.load_config()
+    check(
+        rules["sentence_max"] == 120 and rules["ten_max"] == 3
+        and rules["prefer_body"] == "である" and rules["prefer_list"] == "である",
+        "core-rule limits and preferred style are read from textlintrc.json",
+    )
+    check(
+        prose.load_config(Path("/nonexistent/textlintrc.json")) == prose.DEFAULTS,
+        "a missing textlintrc.json falls back to the shipped defaults",
+    )
+
+    def flagged(text, rule):
+        return [p for p in prose.check_text(text) if f"/{rule}]" in p]
+
+    # Each rule fires on prose ...
+    mixed = flagged("本文である。設定を確認します。\n", "no-mix-dearu-desumasu")
+    check(
+        len(mixed) == 1 and mixed[0].startswith("synthesis.md:1:")
+        and "Total: である : 1 ですます: 1" in mixed[0],
+        "mixed である/ですます flags the non-preferred sentence with totals",
+    )
+    check(
+        not flagged("本文である。確認した。問題はない。\n", "no-mix-dearu-desumasu"),
+        "a consistently である report is not flagged",
+    )
+    check(
+        len(flagged("- 箇条書きである\n- 箇条書きです\n", "no-mix-dearu-desumasu")) == 1,
+        "list items are checked against preferInList",
+    )
+    long_line = "あ" * 121 + "。\n"
+    check(
+        len(flagged(long_line, "sentence-length")) == 1
+        and not flagged("あ" * 119 + "。\n", "sentence-length"),
+        "a sentence over 120 characters is flagged, one at 120 is not",
+    )
+    check(
+        len(flagged("あ" * 70 + "\n" + "い" * 70 + "。\n", "sentence-length")) == 1,
+        "a sentence wrapped across lines is measured whole",
+    )
+    check(
+        len(flagged("これは、あれで、それで、どれで、問題である。\n", "max-ten")) == 1
+        and not flagged("これは、あれで、それで、問題である。\n", "max-ten"),
+        "4 読点 in one sentence is flagged, 3 is not",
+    )
+    check(
+        not flagged("これは、あれである。それで、どれで、問題である。\n", "max-ten"),
+        "読点 are counted per sentence, not per line",
+    )
+    kana = flagged("半角ｶﾀｶﾅは禁止である。\n", "no-hankaku-kana")
+    check(
+        len(kana) == 1 and kana[0].startswith("synthesis.md:1:3 ") and "ｶﾀｶﾅ" in kana[0],
+        "half-width katakana is flagged at its line and column",
+    )
+    check(
+        not flagged("全角カタカナである。\n", "no-hankaku-kana"),
+        "full-width katakana is not flagged",
+    )
+    check(
+        not flagged("「引用。中です」と書いてある。\n", "no-mix-dearu-desumasu"),
+        "a terminator inside 「」 does not split the sentence",
+    )
+
+    # ... and never on what is not prose.
+    bad = "ﾊﾝｶｸ、a、b、c、dです。" + "あ" * 130 + "。"
+    immune = {
+        "a blockquote": f"本文である。\n\n> {bad}\n続きの引用です。\n",
+        "a fenced code block": f"本文である。\n\n```\n{bad}\n```\n",
+        "a tilde fence": f"本文である。\n\n~~~text\n{bad}\n~~~\n",
+        "an indented code block": f"本文である。\n\n    {bad}\n",
+        "a table": f"本文である。\n\n| a | b |\n|---|---|\n| {bad} | x |\n",
+        "an ATX heading": f"# {bad}\n\n本文である。\n",
+        "a setext heading": f"{bad}\n======\n\n本文である。\n",
+        "an HTML comment": f"本文である。\n\n<!-- {bad} -->\n",
+    }
+    for label, text in immune.items():
+        check(prose.check_text(text) == [], f"{label} is never flagged")
+    check(
+        prose.check_text("`ｶﾅ、、、、です。` は除外である。\n") == [],
+        "inline code is never flagged (katakana, 読点, 。, style ending)",
+    )
+    check(
+        prose.check_text("[リンクです](https://example.com/ｱ)の後である。\n") == [],
+        "a link keeps its text and drops its URL",
+    )
+    check(
+        len(flagged("`" + "x" * 115 + "` を実行する。\n", "sentence-length")) == 1,
+        "inline code still counts toward sentence length",
+    )
 
     with tempfile.TemporaryDirectory() as td:
         case = Path(td) / "cases" / "2026-01-01-prose"
@@ -1100,20 +1188,36 @@ def test_prosecheck():
             "report_language is case-insensitive and quote-tolerant",
         )
 
-        # With both backends absent (CI) this notices; with either installed
-        # the report above is clean. Either way it must not FAIL.
-        problems, _, notices = prose.run(case)
-        check(not problems, "a clean/uncheckable Japanese report does not FAIL")
-        if prose.sonnet_command() is None and prose.textlint_command() is None:
+        # Pin textlint absent: the core verdict must stand on its own,
+        # with no notice — that is the whole point of the stdlib rules.
+        original_textlint = prose.textlint_command
+        prose.textlint_command = lambda: None
+        try:
+            problems, warnings, notices = prose.run(case)
             check(
-                any("skipped" in n for n in notices),
-                "both backends absent degrades to an actionable notice",
+                not problems and not warnings and not notices,
+                "a clean Japanese report passes with no textlint and no notice",
             )
+            report.write_text("# report\n\n本文である。確認します。\n", encoding="utf-8")
+            problems, _, notices = prose.run(case)
+            check(
+                len(problems) == 1 and not notices
+                and "no-mix-dearu-desumasu" in problems[0],
+                "a dirty Japanese report FAILs offline, without any backend",
+            )
+            report.write_text("# report\n\n本文である。\n", encoding="utf-8")
+        finally:
+            prose.textlint_command = original_textlint
 
-        # The polarity hint: textlint reports each sentence in the
-        # non-preferred style separately, so a report written wholly in the
-        # wrong style looks like a mixed one. The totals are what tell them
-        # apart, and the hint must fire on exactly that shape and no other.
+        # The polarity hint: each sentence in the non-preferred style is
+        # its own violation, so a report written wholly in the wrong style
+        # looks like a mixed one. The totals tell them apart, and the hint
+        # must fire on exactly that shape and no other.
+        hint = prose.style_polarity_hint(prose.check_text("本文です。これもです。\n"))
+        check(
+            hint is not None and "ですます調" in hint and "2 of these" in hint,
+            "the core checker's own output triggers the polarity hint",
+        )
         wrong_polarity = (
             'synthesis.md:34:252 [ja-technical-writing/no-mix-dearu-desumasu] '
             '本文: "である"調 でなければなりません => "ですます"調 の箇所が'
@@ -1151,12 +1255,10 @@ def test_prosecheck():
             "non-style failures and an empty list produce no hint",
         )
 
-        # Regression: bad textlint commands must fail open to a notice.
-        # Pin Sonnet to None so the textlint fallback path is exercised
-        # regardless of whether claude is installed in this environment.
-        original_sonnet = prose.sonnet_command
-        original_textlint = prose.textlint_command
-        prose.sonnet_command = lambda: None
+        # A broken textlint is a warning, never a skip: the core rules
+        # already ran, so the verdict stands and nothing reads as a pass
+        # that was not checked.
+        report.write_text("# report\n\n本文である。確認します。\n", encoding="utf-8")
         try:
             for label, cmd in (
                 ("a non-zero exit with no output", ["false"]),
@@ -1166,18 +1268,16 @@ def test_prosecheck():
                 prose.textlint_command = lambda cmd=cmd: cmd
                 problems, warnings, notices = prose.run(case)
                 check(
-                    not problems and not warnings and len(notices) == 1,
-                    f"{label} is a notice, never a silent pass",
+                    len(problems) == 1 and len(warnings) == 1 and not notices,
+                    f"textlint as {label} warns while the core rules still FAIL",
                 )
                 check(
-                    "skipped" in notices[0],
-                    f"{label} says the check was skipped",
+                    "core rules only" in warnings[0],
+                    f"textlint as {label} says only the core rules ran",
                 )
         finally:
-            prose.sonnet_command = original_sonnet
             prose.textlint_command = original_textlint
 
-        (case / "case.yaml").write_text("id: prose\nreport_language: ja\n")
         report.unlink()
         _, _, notices = prose.run(case)
         check(
@@ -1185,23 +1285,11 @@ def test_prosecheck():
             "a case with no report yet is a notice, not a FAIL",
         )
 
-    # parse_sonnet_results unit tests
     check(
-        prose.parse_sonnet_results("OK") == ([], []),
-        "Sonnet 'OK' output is no problems",
-    )
-    check(
-        prose.parse_sonnet_results("") == ([], []),
-        "Sonnet empty output is no problems",
-    )
-    p, w = prose.parse_sonnet_results(
-        "synthesis.md:5:0 [no-mix-dearu-desumasu] ですます/である混在\n"
-        "synthesis.md:12:0 [sentence-length] 100文字超"
-    )
-    check(len(p) == 2 and len(w) == 0, "Sonnet violations become problems, not warnings")
-    check(
-        "no-mix-dearu-desumasu" in p[0] and "sentence-length" in p[1],
-        "Sonnet rule ids are preserved",
+        prose.is_core("r.md:1:1 [ja-technical-writing/sentence-length] x")
+        and prose.is_core("r.md:1:1 [max-ten] x")
+        and not prose.is_core("r.md:1:1 [ja-technical-writing/no-doubled-joshi] x"),
+        "textlint findings on the core rules are recognised as duplicates",
     )
 
     # parse_results (textlint JSON) unit tests — unchanged behaviour
@@ -2060,6 +2148,201 @@ def test_mcp_boundary_hook():
     check(unmapped_rejected, "dual-host sync: unmapped Claude Code hook matcher raises ValueError")
 
 
+PIPE_FINDINGS = (
+    "---\nstage: {stage}\ncase: {cid}\ndate: 2026-01-01\nstatus: complete\n"
+    "model: sonnet\ntool_calls: 1\nduration_s: 1\n---\n\n# {stage}\n\n## Findings\n\n"
+    "### F1: probe timeout\n- **Confidence**: HIGH\n- **Basis**: VERIFIED\n"
+    "- **Type**: known-issue\n- **Detail**: d\n- **Ref**: KB 123\n\n## Gaps\n- none\n"
+)
+
+
+def test_pipeline():
+    pl = load("pipeline")
+    cl = load("caselint")
+    chain = load("chain")
+    import contextlib, io
+
+    def run(*argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = pl.main(["pipeline.py"] + [str(a) for a in argv])
+        return rc, out.getvalue()
+
+    check(cl.budget({}) == {"max_stage_runs": 8, "max_depth": 3},
+          "caselint: the stage budget defaults to 8 runs, depth 3")
+    base = {"id": "x", "received_at": "t", "mode": "theme", "status": "intake",
+            "theme": "q", "tracks": ["documentation"], "objectives": ["o"]}
+    for bad in ("0", "eight", "-1", "2.5"):
+        problems, warnings = [], []
+        cl.check_budget(dict(base, max_stage_runs=bad), problems, warnings)
+        check(problems and "max_stage_runs" in problems[0],
+              f"caselint: max_stage_runs `{bad}` is a FAIL")
+    problems, warnings = [], []
+    cl.check_budget(dict(base, max_stage_runs="3", max_depth="5"), problems, warnings)
+    check(not problems and warnings and "max_depth 5" in warnings[0],
+          "caselint: a max_depth the run budget can never reach only warns")
+
+    check(set(s for v in pl.TRACK_STAGES.values() for s in v) <= set(pl.roster()),
+          "pipeline: every track maps to a stage in the SKILL.md roster")
+    check(pl.stage_contract().startswith(
+        "Stage contract:\n1. Write cases/<id>/findings/<stage>.md FIRST"),
+        "pipeline: the Stage contract is read out of SKILL.md")
+
+    with tempfile.TemporaryDirectory() as td:
+        cases = Path(td) / "cases"
+        case = cases / "P1"
+        rc, out = run("init", "P1", "--cases-dir", cases, "--mode", "theme",
+                      "--theme", "Does ROSA 4.20 ship the fix?",
+                      "--tracks", "documentation,source", "--scope", "OCP=4.20",
+                      "--objective", "confirm: the fix shipped",
+                      "--max-stage-runs", "3", "--max-depth", "2")
+        parsed = cl.parse_yaml((case / "case.yaml").read_text())
+        check(rc == 0 and "OK:" in out and "{ doc-search, source-trace } | synthesize" in out,
+              "pipeline init: writes a case.yaml caselint accepts and prints the composition")
+        check(parsed.get("objectives") == ["confirm: the fix shipped"]
+              and cl.budget(parsed) == {"max_stage_runs": 3, "max_depth": 2},
+              "pipeline init: a colon in an objective and the budget round-trip")
+        check(not chain.verify(case)[0] and "case.yaml" in (case / "chain.jsonl").read_text(),
+              "pipeline init: case.yaml is sealed at intake")
+        rc, out = run("init", "P1", "--cases-dir", cases, "--mode", "theme", "--theme", "x")
+        check(rc == 1 and "already exists" in out, "pipeline init: refuses to overwrite a case.yaml")
+
+        rc, out = run("brief", case, "doc-search")
+        brief = (case / "audit" / "briefs" / "doc-search.md").read_text()
+        check(rc == 0 and brief == out, "pipeline brief: stdout is the brief written to audit/briefs/")
+        check(f"python3 {pl.SKILL_DIR}/scripts/findings.py lint cases/P1/findings/doc-search.md" in brief
+              and not any(p in brief.split("## Stage contract")[1]
+                          for p in ("<skill-dir>", "<id>", "<stage>")),
+              "pipeline brief: the contract's placeholders are resolved (absolute skill dir)")
+        check("2. VERIFIED requires tool output you observed in this session." in brief,
+              "pipeline brief: the Stage contract is copied verbatim")
+        check(str(pl.REFERENCES / "doc-search-aws.md") in brief and "doc-search-azure" not in brief,
+              "pipeline brief: a ROSA case gets the AWS platform reference only")
+        rc, out = run("brief", case, "synthesize")
+        check(rc == 1 and "freeze" in out, "pipeline brief: synthesize is refused before freeze")
+
+        rc, out = run("status", case, "--json")
+        st = json.loads(out)
+        check(rc == 3 and st["outstanding"] == ["findings/doc-search.md"]
+              and st["not_launched"] == ["source-trace"]
+              and st["budget"]["runs"] == 1 and st["budget"]["remaining"] == 2,
+              "pipeline status: an outstanding stage, an unlaunched one, and the budget")
+        rc, out = run("freeze", case)
+        check(rc == 1 and "findings/doc-search.md" in out,
+              "pipeline freeze: refuses while an active stage has no findings file")
+
+        (case / "findings" / "doc-search.md").write_text(PIPE_FINDINGS.format(stage="doc-search", cid="P1"))
+        run("brief", case, "source-trace")
+        rc, _ = run("brief", case, "jira-trace", "--after", "source-trace")
+        jira = [r for r in pl.runs(case) if r["stage"] == "jira-trace"]
+        check(rc == 0 and jira and jira[0]["depth"] == 2 and jira[0]["after"] == "source-trace",
+              "pipeline brief: a follow-up hop is one deeper than its parent, parent recorded")
+        rc, out = run("brief", case, "doc-search", "--supplement-of", "doc-search", "--source", "slack")
+        check(rc == 1 and "budget spent: 3/3" in out,
+              "pipeline brief: a run past max_stage_runs is refused")
+        rc, _ = run("brief", case, "doc-search")
+        check(rc == 0 and len(pl.investigation_runs(case)) == 3,
+              "pipeline brief: relaunching a briefed stage is not charged")
+
+        for stage in ("source-trace", "jira-trace"):
+            (case / "findings" / f"{stage}.md").write_text(PIPE_FINDINGS.format(stage=stage, cid="P1"))
+        rc, out = run("status", case)
+        check(rc == 0 and "3/3 investigation runs used" in out and "== digest ==" in out
+              and "doc-search F1" in out,
+              "pipeline status: complete, budget spent, VERIFIED findings listed, digest run")
+
+        rc, out = run("freeze", case)
+        amap = case / "audit" / "anchor-map.tsv"
+        rc_a, anchors_out = pl._run("anchors.py", case / "findings")
+        check(rc == 0 and amap.is_file() and amap.read_text() == anchors_out
+              and "findings/doc-search.md\t#f1-probe-timeout" in anchors_out,
+              "pipeline freeze: audit/anchor-map.tsv is byte-for-byte anchors.py output")
+        check(not (case / "findings" / "doc-search.md").stat().st_mode & 0o222
+              and not amap.stat().st_mode & 0o222 and not chain.verify(case)[0],
+              "pipeline freeze: findings and the anchor map are sealed and locked")
+        rc, out = run("freeze", case)
+        check(rc == 0 and "unchanged: audit/anchor-map.tsv" in out, "pipeline freeze: re-running is idempotent")
+
+        rc, out = run("brief", case, "synthesize")
+        check(rc == 0 and str(case.resolve() / "audit" / "anchor-map.tsv") in out
+              and "reportlint.py" in out and "Stage contract:" not in out,
+              "pipeline brief: synthesize gets the anchor-map path and its own checks")
+        check(not chain.verify(case)[0], "pipeline brief: a post-freeze brief does not fight the chain")
+
+        rc, out = run("handoff", case, "--status", "done")
+        check(rc == 1 and "DONE_P1.md" in out, "pipeline handoff: refuses with no review-queue file")
+        queue = Path(td) / "review-queue"
+        queue.mkdir()
+        (queue / "DONE_P1.md").write_text("# DONE\n")
+        rc, out = run("handoff", case, "--status", "done", "--skip", "urlcheck")
+        check(rc == 1 and "gates.py has a FAIL" in out, "pipeline handoff: done needs gates.py to pass")
+        (queue / "NEEDS_HUMAN_P1.md").write_text("# NEEDS_HUMAN\n")
+        rc, out = run("handoff", case, "--status", "needs_human")
+        check(rc == 0 and "status: needs_human" in (case / "case.yaml").read_text()
+              and not (case / "case.yaml").stat().st_mode & 0o222,
+              "pipeline handoff: needs_human closes case.yaml via chain.py close")
+
+        # Depth, supplements and the dynamic-stage gate on a roomier budget.
+        case2 = cases / "P2"
+        run("init", "P2", "--cases-dir", cases, "--mode", "theme", "--theme", "Does ARO ship it?",
+            "--tracks", "documentation,source,sno", "--objective", "o", "--max-depth", "2")
+        run("brief", case2, "source-trace")
+        run("brief", case2, "jira-trace", "--after", "source-trace")
+        rc, out = run("brief", case2, "doc-search", "--after", "jira-trace")
+        check(rc == 1 and "exceeds max_depth 2" in out, "pipeline brief: a hop past max_depth is refused")
+        rc, out = run("brief", case2, "jira-trace", "--after", "source-trace")
+        check(rc == 1 and "--supplement-of" in out,
+              "pipeline brief: a second run of a stage must be briefed as a supplement")
+        (case2 / "findings" / "source-trace.md").write_text(PIPE_FINDINGS.format(stage="source-trace", cid="P2"))
+        rc, out = run("brief", case2, "source-trace", "--supplement-of", "source-trace", "--source", "rpm")
+        check(rc == 0 and "findings/source-trace-rpm-supplement.md" in out and "from F20" in out,
+              "pipeline brief: a supplement gets its file name and the next finding block")
+        st = json.loads(run("status", case2, "--json")[1])
+        check(st["budget"]["follow_up_from"] == ["source-trace"],
+              "pipeline status: follow-ups are offered only from stages shallower than max_depth")
+        rc, out = run("brief", case2, "lab-verify")
+        check(rc == 1 and "APPROVE_P2.md" in out, "pipeline brief: lab-verify needs an approval on record")
+        rc, out = run("brief", case2, "doc-search")
+        check(rc == 0 and "doc-search-azure.md" in out, "pipeline brief: an ARO case gets the Azure reference")
+        rc, out = run("freeze", case2, "--failed", "jira-trace")
+        check(rc == 1 and "--reason" in out, "pipeline freeze: --failed needs a reason")
+
+        # The Antigravity run_workflow template, end to end on a fake host
+        # whose "subagents" write their files.
+        wf = load("agy_pipeline_workflow")
+        models = wf.agy_models()
+        check(models.get("crash-analyze") == "pro" and models.get("doc-search") == "inherit",
+              "agy workflow: models come from the rules/AGENTS.md table")
+        run("init", "P3", "--cases-dir", cases, "--mode", "theme", "--theme", "q",
+            "--tracks", "documentation,source", "--objective", "o")
+        case3 = cases / "P3"
+        calls = []
+
+        class FakeHost(wf.LocalHost):
+            def run(self, argv):
+                proc = __import__("subprocess").run([str(a) for a in argv],
+                                                    capture_output=True, text=True)
+                return proc.returncode, proc.stdout + proc.stderr
+
+            def invoke(self, stage, prompt, model):
+                calls.append((stage, model))
+                if stage == "synthesize":
+                    (case3 / "results" / "synthesis.md").write_text("# Report\n")
+                else:
+                    (case3 / "findings" / f"{stage}.md").write_text(
+                        PIPE_FINDINGS.format(stage=stage, cid="P3"))
+
+        res = wf.run_workflow(case3, ["doc-search", "source-trace"], FakeHost(), models=models)
+        check(res["handback"] and "Gaps" in res["handback"] and res["step"] == "status",
+              "agy workflow: listed Gaps hand back to the Planner before freeze")
+        res = wf.run_workflow(case3, ["doc-search", "source-trace"], FakeHost(), resume=True,
+                              accept_gaps=True, models=models)
+        check(res["step"] == "gates" and res["handback"] is None
+              and [c[0] for c in calls] == ["doc-search", "source-trace", "synthesize"]
+              and (case3 / "audit" / "anchor-map.tsv").is_file() and "gates:" in res["gates"],
+              "agy workflow: fan-out -> status -> freeze -> synthesize -> gates")
+
+
 def main():
     test_chain()
     test_lock()
@@ -2084,6 +2367,7 @@ def main():
     test_findings()
     test_gslides()
     test_jpfont()
+    test_pipeline()
     if failures:
         print(f"{len(failures)} self-test(s) failed")
         return 1
