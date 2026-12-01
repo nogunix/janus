@@ -29,7 +29,7 @@ The verdict, and the exit code with it:
 
   OK          exit 0 — targeted revision, name the sub-codes and the
               offending lines
-  RECONSIDER  exit 0 — the last allowed round. Ask synthesize to step
+  RECONSIDER  exit 0 — the last allowed round. Ask the author to step
               back and reconsider how the report is built rather than
               patch the quoted lines; patching is what got here
   ESCALATE    exit 1 — stop the loop and write
@@ -37,6 +37,11 @@ The verdict, and the exit code with it:
               now failed twice (the revision did not take, and a third
               attempt at the same defect is not better odds) or the
               round cap is spent
+
+Which stage revises is routing, not counting, so it is not recorded:
+on a Japanese report C2/prose and a translation-only C1/link
+short-circuit to localize without re-running synthesize, and that round
+counts toward the cap and the repeat rule exactly like any other.
 
 Sub-codes are validated against the gate vocabulary: a typo would read
 as a new defect and defeat the repeat check, which is the one thing this
@@ -116,9 +121,10 @@ def verdict(rounds):
     if n == ROUND_CAP:
         lines.append(
             f"round {n} of {ROUND_CAP} — the last one. Do not send another "
-            "list of lines to patch: ask synthesize to step back and "
-            "reconsider how the report is built, since patching is what got "
-            "here. If it comes back still failing, that is NEEDS_HUMAN"
+            "list of lines to patch: ask the author (synthesize, or "
+            "localize on a short-circuit round) to step back and "
+            "reconsider how the report is built, since patching is what "
+            "got here. If it comes back still failing, that is NEEDS_HUMAN"
         )
         return "RECONSIDER", lines
     lines.append(f"round {n} of {ROUND_CAP} — targeted revision")
