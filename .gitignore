@@ -28,3 +28,6 @@ vmlinux
 # The deck skill works with any user-supplied .pptx template; this default is
 # local-only. See plugins/janus/skills/deck/SKILL.md.
 /plugins/janus/skills/deck/template/
+
+# claude plugin eval output (local runs only)
+/plugins/janus/evals/results/
