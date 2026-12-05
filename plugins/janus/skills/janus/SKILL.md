@@ -132,7 +132,7 @@ Then check each composed stage's required MCP server (`claude mcp list` or `agy 
 - `iac-author` → `terraform` / `opentofu` and/or `ansible` (runs with either connected, recording the missing half as a gap; drop only when neither is connected)
 - `lab-verify` → `linux`
 
-Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never launched to fail at runtime.
+Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never launched to fail at runtime. Not shown `✔ Connected` = not connected: drop it now, at step 1. Do not keep it with a "may fail" or "connection unconfirmed" caveat, and do not count tools visible in your session as proof (advertised ≠ connected). Step 2 proposes the reduced pipeline; connecting the server is the human's call, then redo step 1.
 
 ### 2. Present the pipeline to the human
 
@@ -143,10 +143,11 @@ Pipeline for <case-id>:
   Static (autonomous): doc-search (sonnet), source-trace (sonnet)
   Live read: none | cluster-diag on context <cluster_context> (API <url>)
   Dynamic (needs approval): none
+  Dropped (gap): none | <stage> (no <server>)
   → Proceed?
 ```
 
-The `Live read` line names the context and API server (`oc config current-context`, `oc whoami --show-server`), never "current" — approving it is cluster-diag's gate.
+Only stages that will run go in `{ }` and the Static/Live/Dynamic lines. The `Live read` line names the context and API server (`oc config current-context`, `oc whoami --show-server`), never "current" — approving it is cluster-diag's gate.
 
 Once the human approves (or amends), go to step 3.
 
@@ -250,20 +251,9 @@ Run the eight mechanical pre-checks in one call:
 python3 <skill-dir>/scripts/gates.py cases/<id>
 ```
 
-| # | Command | FAIL → |
-|---|---|---|
-| 1 | `chain.py verify` | tampered after seal → note in `audit/`, `review-queue/NEEDS_HUMAN_<id>.md` |
-| 2 | `approvalcheck.py` | lab-verify ran with no `review-queue/APPROVE_<id>*.md` → note in `audit/`, `NEEDS_HUMAN_<id>.md` |
-| 3 | `reportlint.py` | missing section/cell, mismatched count/`model:` → **C2/section**; unsupported rank → **C1/basis**; nonexistent finding ref → **C1/ref** |
-| 4 | `urlcheck.py` | dead citation (404/410, unresolvable host) → **C1/url** |
-| 5 | `quotecheck.py` | mutated/fabricated quote → **C2/quote-mismatch**; none attributed → **C2/quote-absent** |
-| 6 | `versioncheck.py` | unpinned source citation → **C2/version** |
-| 7 | `linkcheck.py` | local link to no file/anchor → **C1/link** |
-| 8 | `prosecheck.py` | `report_language: ja` only — prose defect → **C2/prose** (→ localize) |
+`gates.py` prints one status line per check, and every FAIL line carries its sub-code. `chain` or `approval` FAIL → note in `audit/` and write `review-queue/NEEDS_HUMAN_<id>.md` (synthesize cannot fix it).
 
-**A notice means *not checked*, never *passed*.** On any FAIL, WARN or NOTICE, or before a send-back brief, read `references/quality-gates.md` (check behavior, fail directions, **C1 (GROUNDING)** / **C2 (COMPLETENESS & FIDELITY)** definitions):
-- **C1 sub-codes**: `C1/ref`, `C1/url`, `C1/link`, `C1/basis`, `C1/spec`, `C1/currency`, `C1/source-of-truth`
-- **C2 sub-codes**: `C2/section`, `C2/artifact`, `C2/quote-absent`, `C2/quote-mismatch`, `C2/version`, `C2/prose`
+**A notice means *not checked*, never *passed*.** On any FAIL, WARN or NOTICE, or before a send-back brief, read `references/quality-gates.md` (each check's routing, fail directions, and the **C1 (GROUNDING)** / **C2 (COMPLETENESS & FIDELITY)** sub-code definitions).
 
 Record every send-back before writing the revision brief, with `sendback.py record cases/<id> <sub-code> [...]` (on a `ja` report, `C2/prose` and translation-only `C1/link` go to localize alone, not synthesize), and obey the verdict (`OK` → targeted in-place revision naming the defect class; `RECONSIDER` → last allowed round; `ESCALATE` → stop, write `review-queue/NEEDS_HUMAN_<id>.md`). Both gates pass → `review-queue/DONE_<id>.md`.
 
