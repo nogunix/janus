@@ -3,9 +3,9 @@
 # Quality check — mechanical pre-checks in detail
 
 Read at step 7 (or whenever a check prints a warning or notice, or before
-sending a report back). SKILL.md step 7 carries the runner invocation and
-routing summary; this file carries each check's full behaviour, the C1/C2
-sub-code definitions, send-back mechanics, and the fail-direction contract.
+sending a report back). SKILL.md step 7 carries the runner invocation and the
+NEEDS_HUMAN stops; this file carries each check's routing and full
+behaviour, the C1/C2 sub-code definitions, send-back mechanics, and the fail-direction contract.
 
 ## The eight checks
 

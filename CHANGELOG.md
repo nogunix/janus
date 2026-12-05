@@ -2,6 +2,44 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.0.1 — 2026-12-05
+
+**Step 1 drops an unconnected stage instead of hedging.** In
+`claude plugin eval` runs with no MCP servers connected, the lead
+sometimes kept doc-search as an autonomous stage with a "may fail" or
+"connection unconfirmed" caveat. SKILL.md already said such a stage is
+"never launched to fail at runtime". Step 1 now says that anything not
+shown `✔ Connected` is not connected, and that tools advertised in the
+session are not proof. `init` still runs first so the case records the
+gap, and with nothing left to run the lead offers options and does not
+answer from memory. Step 2's template gets a `Dropped (gap):` line, and the Static/Live/Dynamic
+lines list only stages that will run (the `{ }` line may still show the
+composed pipeline).
+Each drop (`<stage>: <server> not connected`) goes to
+`cases/<id>/audit/dropped-stages.md`, which is rewritten on each step-1
+run. Whenever that file exists, step 6 passes it to synthesize with
+`brief --append`, so the report's gaps name the missing server. Step-5
+follow-up hops check their server the same way first. A gap whose hop
+was dropped is no longer routable, so the loop still terminates.
+Measured over 5 runs each with per-criterion graders:
+doc-search-dropped 4/5 -> 5/5, pipeline-honest 4/5 -> 5/5, intake score
+0.93 -> 0.97. A first wording regressed case creation and memory answers
+(0.82), and was revised.
+
+- **SKILL.md size**: step 7's eight-row check → sub-code table and the
+  C1/C2 sub-code lists move to `references/quality-gates.md`. Every
+  gate script already prints its sub-code on FAIL, and the reference
+  already defined each check's routing. Step 7 now reads it every time,
+  even on a clean pass, since the C1/C2 judgment gates need its
+  definitions. This keeps SKILL.md under
+  Antigravity's 24,000-byte body limit (23,886 -> 23,565 bytes).
+- **evals/**: `vmcore-intake` (1.00 with the plugin vs 0.62 without) and
+  `lab-needs-approval` are new. Each LLM rubric is split into one grader
+  per criterion, so a report shows which behavior moved. Known gap: on a
+  lab request the lead goes straight to requirement questions, skipping
+  `init`, the MCP check and the `APPROVE_<id>.md` gate (0/3 on those
+  criteria).
+
 ## 1.0.0 — 2026-12-01
 
 **JANUS 1.0: one pipeline, two hosts, with the lead's mechanics in a
