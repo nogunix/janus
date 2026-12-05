@@ -21,7 +21,9 @@ doc-search-dropped 4/5 -> 5/5, pipeline-honest 4/5 -> 5/5, intake score
 - **SKILL.md size**: step 7's eight-row check → sub-code table and the
   C1/C2 sub-code lists move to `references/quality-gates.md`. Every
   gate script already prints its sub-code on FAIL, and the reference
-  already defined each check's routing. This keeps SKILL.md under
+  already defined each check's routing. Step 7 now reads it every time,
+  even on a clean pass, since the C1/C2 judgment gates need its
+  definitions. This keeps SKILL.md under
   Antigravity's 24,000-byte body limit (23,886 -> 23,565 bytes).
 - **evals/**: `vmcore-intake` (1.00 with the plugin vs 0.62 without) and
   `lab-needs-approval` are new. Each LLM rubric is split into one grader

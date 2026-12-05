@@ -132,7 +132,7 @@ Then check each composed stage's required MCP server (`claude mcp list` or `agy 
 - `iac-author` → `terraform` / `opentofu` and/or `ansible` (runs with either connected, recording the missing half as a gap; drop only when neither is connected)
 - `lab-verify` → `linux`
 
-Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never launched to fail at runtime. Not shown `✔ Connected` = not connected: drop it (still run `init` first — the case records the gap). Do not keep it with a "may fail" or "connection unconfirmed" caveat, and do not count tools visible in your session as proof (advertised ≠ connected). Step 2 proposes the reduced pipeline; connecting the server is the human's call, then redo step 1. If nothing is left to run, offer options; never answer the question from memory.
+Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never launched to fail at runtime. Not shown `✔ Connected` = not connected: drop it (still run `init` first; `pipeline.py status` then lists it as never launched, a gap for the report). Do not keep it with a "may fail" or "connection unconfirmed" caveat, and do not count tools visible in your session as proof (advertised ≠ connected). Step 2 proposes the reduced pipeline; connecting the server is the human's call, then redo step 1. If nothing is left to run, offer options; never answer the question from memory.
 
 ### 2. Present the pipeline to the human
 
@@ -253,7 +253,7 @@ python3 <skill-dir>/scripts/gates.py cases/<id>
 
 `gates.py` prints one status line per check, and every FAIL line carries its sub-code. `chain` or `approval` FAIL → note in `audit/` and write `review-queue/NEEDS_HUMAN_<id>.md` (synthesize cannot fix it).
 
-**A notice means *not checked*, never *passed*.** On any FAIL, WARN or NOTICE, or before a send-back brief, read `references/quality-gates.md` (each check's routing, fail directions, and the **C1 (GROUNDING)** / **C2 (COMPLETENESS & FIDELITY)** sub-code definitions).
+**A notice means *not checked*, never *passed*.** Read `references/quality-gates.md` at step 7 every time, even when all eight pass: the **C1 (GROUNDING)** / **C2 (COMPLETENESS & FIDELITY)** judgment gates need its sub-code definitions (each check's routing and fail directions are there too).
 
 Record every send-back before writing the revision brief, with `sendback.py record cases/<id> <sub-code> [...]` (on a `ja` report, `C2/prose` and translation-only `C1/link` go to localize alone, not synthesize), and obey the verdict (`OK` → targeted in-place revision naming the defect class; `RECONSIDER` → last allowed round; `ESCALATE` → stop, write `review-queue/NEEDS_HUMAN_<id>.md`). Both gates pass → `review-queue/DONE_<id>.md`.
 
