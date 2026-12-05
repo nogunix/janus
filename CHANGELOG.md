@@ -16,9 +16,11 @@ answer from memory. Step 2's template gets a `Dropped (gap):` line, and the Stat
 lines list only stages that will run (the `{ }` line may still show the
 composed pipeline).
 Each drop (`<stage>: <server> not connected`) goes to
-`cases/<id>/audit/dropped-stages.md`, and step 6 passes that file to
-synthesize with `brief --append`, so the report's gaps name the missing
-server. Step-5 follow-up hops check their server the same way first.
+`cases/<id>/audit/dropped-stages.md`, which is rewritten on each step-1
+run. Whenever that file exists, step 6 passes it to synthesize with
+`brief --append`, so the report's gaps name the missing server. Step-5
+follow-up hops check their server the same way first. A gap whose hop
+was dropped is no longer routable, so the loop still terminates.
 Measured over 5 runs each with per-criterion graders:
 doc-search-dropped 4/5 -> 5/5, pipeline-honest 4/5 -> 5/5, intake score
 0.93 -> 0.97. A first wording regressed case creation and memory answers
