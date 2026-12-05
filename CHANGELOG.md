@@ -13,6 +13,10 @@ shown `✔ Connected` is not connected, and that tools advertised in the
 session are not proof. `init` still runs first so the case records the
 gap, and with nothing left to run the lead offers options and does not
 answer from memory. Step 2's template gets a `Dropped (gap):` line.
+Each drop (`<stage>: <server> not connected`) goes to
+`cases/<id>/audit/dropped-stages.md`, and step 6 passes that file to
+synthesize with `brief --append`, so the report's gaps name the missing
+server. Step-5 follow-up hops check their server the same way first.
 Measured over 5 runs each with per-criterion graders:
 doc-search-dropped 4/5 -> 5/5, pipeline-honest 4/5 -> 5/5, intake score
 0.93 -> 0.97. A first wording regressed case creation and memory answers

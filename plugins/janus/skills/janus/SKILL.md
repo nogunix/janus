@@ -132,7 +132,7 @@ Then check each composed stage's required MCP server (`claude mcp list` or `agy 
 - `iac-author` → `terraform` / `opentofu` and/or `ansible` (runs with either connected, recording the missing half as a gap; drop only when neither is connected)
 - `lab-verify` → `linux`
 
-Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never launched to fail at runtime. Not shown `✔ Connected` = not connected: drop it (still run `init` first; `pipeline.py status` then lists it as never launched, a gap for the report). Do not keep it with a "may fail" or "connection unconfirmed" caveat, and do not count tools visible in your session as proof (advertised ≠ connected). Step 2 proposes the reduced pipeline; connecting the server is the human's call, then redo step 1. If nothing is left to run, offer options; never answer the question from memory.
+Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never launched to fail at runtime. Not shown `✔ Connected` = not connected: drop it (still run `init` first), adding `<stage>: <server> not connected` to `cases/<id>/audit/dropped-stages.md`. Do not keep it with a "may fail" or "connection unconfirmed" caveat, and do not count tools visible in your session as proof (advertised ≠ connected). Step 2 proposes the reduced pipeline; connecting the server is the human's call, then redo step 1. If nothing is left to run, offer options; never answer the question from memory.
 
 ### 2. Present the pipeline to the human
 
@@ -209,7 +209,7 @@ If `iac-author` has `status: failed` or unresolved `TODO(iac-author)` markers, d
 - **depth reached** — the parent is at `max_depth` (default 3; initial stages are depth 1);
 - **no routable gap** in the table below.
 
-Brief each hop from the stage whose gap it closes (`brief cases/<id> <stage> --after <parent>`, or `--supplement-of <parent> --source <tag>` for a same-stage follow-up). `brief` refuses a hop over either limit; that gap goes to the report as a gap.
+Brief each hop from the stage whose gap it closes (`brief cases/<id> <stage> --after <parent>`, or `--supplement-of <parent> --source <tag>` for a same-stage follow-up). `brief` refuses a hop over either limit; that gap goes to the report as a gap. Check a hop's server as in step 1 first; not connected → record it as a drop.
 
 | Gap signal in findings | Follow-up stage |
 |---|---|
@@ -232,7 +232,7 @@ Freeze the fact base, then brief `synthesize` (read `references/evidence-chain.m
 
 ```bash
 python3 <skill-dir>/scripts/pipeline.py freeze cases/<id>
-python3 <skill-dir>/scripts/pipeline.py brief cases/<id> synthesize
+python3 <skill-dir>/scripts/pipeline.py brief cases/<id> synthesize [--append cases/<id>/audit/dropped-stages.md]
 ```
 
 `freeze` runs `findings.py lint` and `chain.py verify`, writes `anchors.py` output to `audit/anchor-map.tsv`, then `chain.py seal` and `lock` — nothing is sealed or locked if a step fails. The brief names `audit/anchor-map.tsv` (never pasted), the `mode:` report template, and the `reportlint.py` / `linkcheck.py` / `quotecheck.py` runs `synthesize` does on its own report. **Synthesize always writes in English**: `results/synthesis.md` for `en`; `results/synthesis-en.md` for `ja`, then step 6a. A send-back revision re-runs `brief … synthesize` (a relaunch, not charged).
