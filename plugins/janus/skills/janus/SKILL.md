@@ -132,7 +132,7 @@ Then check each composed stage's required MCP server (`claude mcp list` or `agy 
 - `iac-author` → `terraform` / `opentofu` and/or `ansible` (runs with either connected, recording the missing half as a gap; drop only when neither is connected)
 - `lab-verify` → `linux`
 
-Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never launched to fail at runtime. Not shown `✔ Connected` = not connected: drop it now, at step 1. Do not keep it with a "may fail" or "connection unconfirmed" caveat, and do not count tools visible in your session as proof (advertised ≠ connected). Step 2 proposes the reduced pipeline; connecting the server is the human's call, then redo step 1.
+Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never launched to fail at runtime. Not shown `✔ Connected` = not connected: drop it (still run `init` first — the case records the gap). Do not keep it with a "may fail" or "connection unconfirmed" caveat, and do not count tools visible in your session as proof (advertised ≠ connected). Step 2 proposes the reduced pipeline; connecting the server is the human's call, then redo step 1. If nothing is left to run, offer options; never answer the question from memory.
 
 ### 2. Present the pipeline to the human
 
