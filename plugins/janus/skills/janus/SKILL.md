@@ -147,7 +147,7 @@ Pipeline for <case-id>:
   → Proceed?
 ```
 
-Only stages that will run go in `{ }` and the Static/Live/Dynamic lines. The `Live read` line names the context and API server (`oc config current-context`, `oc whoami --show-server`), never "current" — approving it is cluster-diag's gate.
+Only stages that will run go in the Static/Live/Dynamic lines; `{ }` may show the composed pipeline when `Dropped (gap)` names the rest. The `Live read` line names the context and API server (`oc config current-context`, `oc whoami --show-server`), never "current" — approving it is cluster-diag's gate.
 
 Once the human approves (or amends), go to step 3.
 

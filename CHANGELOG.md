@@ -12,7 +12,9 @@ sometimes kept doc-search as an autonomous stage with a "may fail" or
 shown `✔ Connected` is not connected, and that tools advertised in the
 session are not proof. `init` still runs first so the case records the
 gap, and with nothing left to run the lead offers options and does not
-answer from memory. Step 2's template gets a `Dropped (gap):` line.
+answer from memory. Step 2's template gets a `Dropped (gap):` line, and the Static/Live/Dynamic
+lines list only stages that will run (the `{ }` line may still show the
+composed pipeline).
 Each drop (`<stage>: <server> not connected`) goes to
 `cases/<id>/audit/dropped-stages.md`, and step 6 passes that file to
 synthesize with `brief --append`, so the report's gaps name the missing
