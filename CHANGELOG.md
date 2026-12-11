@@ -2,6 +2,31 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.0.2 — 2026-12-11
+
+**github-trace stays a fan-in follow-up, and channel questions go to the
+catalog.** Two lessons from a RHOAI theme case (#24, #25).
+
+- **`pipeline.py init` warns on an up-front github track.** When
+  `--tracks` includes `github` but the theme and objectives name no
+  GitHub PR, issue or commit, `init` prints a non-fatal warning. In the
+  case, github-trace ran at depth 1 next to source-trace, which had
+  casket's index of the RHOAI minor. It re-read the same code on
+  `rhoai-X.Y` branch heads and duplicated findings on 3 of 4 objectives,
+  with weaker pins. The depth-2 hop scoped to source-trace's gaps was
+  the one that added information. SKILL.md already made github-trace
+  conditional; the warning makes that visible at intake.
+- **OLM channels come from the FBC catalog.** github-trace step 5d and
+  the casket playbook now say that published channels (`stable-X.Y`,
+  `eus-X.Y`, `defaultChannel`, upgrade edges) live in the per-index
+  file-based catalog. For RHOAI that is
+  `red-hat-data-services/RHOAI-Build-Config`,
+  `catalog/v4.<minor>/<package>/catalog.yaml`, read for each OCP index
+  minor in scope. Bundle channel annotations do not define versioned
+  channels, and the channel a helper mirrors is not evidence that others
+  are absent. casket does not index FBC metadata, so source-trace hands
+  channel questions to github-trace.
+
 ## 1.0.1 — 2026-12-05
 
 **Step 1 drops an unconnected stage instead of hedging.** In

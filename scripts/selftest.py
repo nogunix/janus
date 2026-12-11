@@ -2196,6 +2196,7 @@ def test_pipeline():
                       "--tracks", "documentation,source", "--scope", "OCP=4.20",
                       "--objective", "confirm: the fix shipped",
                       "--max-stage-runs", "3", "--max-depth", "2")
+        out_init = out
         parsed = cl.parse_yaml((case / "case.yaml").read_text())
         check(rc == 0 and "OK:" in out and "{ doc-search, source-trace } | synthesize" in out,
               "pipeline init: writes a case.yaml caselint accepts and prints the composition")
@@ -2206,6 +2207,20 @@ def test_pipeline():
               "pipeline init: case.yaml is sealed at intake")
         rc, out = run("init", "P1", "--cases-dir", cases, "--mode", "theme", "--theme", "x")
         check(rc == 1 and "already exists" in out, "pipeline init: refuses to overwrite a case.yaml")
+        check("tracks include github" not in out_init,
+              "pipeline init: no github warning without a github track")
+        rc, out = run("init", "G1", "--cases-dir", cases, "--mode", "theme",
+                      "--theme", "How does the RHOAI 3.5 operator load guardrails config?",
+                      "--tracks", "documentation,source,github")
+        check(rc == 0 and "warning: tracks include github" in out,
+              "pipeline init: warns on a github track the question names no PR/issue/commit for")
+        for i, ref in enumerate(("Does kubevirt/kubevirt#1234 fix it?",
+                                 "Is https://github.com/openshift/api/pull/9 in 4.20?",
+                                 "Did commit 1a2b3c4d ship in 4.20?")):
+            rc, out = run("init", f"G2{i}", "--cases-dir", cases, "--mode", "theme",
+                          "--theme", ref, "--tracks", "documentation,github")
+            check(rc == 0 and "tracks include github" not in out,
+                  f"pipeline init: no github warning when the question names one ({ref})")
 
         rc, out = run("brief", case, "doc-search")
         brief = (case / "audit" / "briefs" / "doc-search.md").read_text()

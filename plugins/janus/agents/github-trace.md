@@ -74,6 +74,19 @@ write findings.
     release tag stands for what shipped, but a SHA read from the branch
     head is a later approximation, like casket's `exact: false`, so say so
     in Basis.
+5d. **OLM channels come from the catalog, not the bundle.** For "which
+    channels does operator X publish" (`stable-X.Y`, `eus-X.Y`,
+    `defaultChannel`, upgrade edges), read the file-based catalog (FBC)
+    for each OCP index minor in scope — for RHOAI,
+    `red-hat-data-services/RHOAI-Build-Config`, file
+    `catalog/v4.<minor>/<package>/catalog.yaml` (`defaultChannel`,
+    `channels[].entries`, `replaces`/`skipRange`), pinned like 5c.
+    Catalog contents differ per index minor, so read each one. The bundle
+    annotation `operators.operatorframework.io.bundle.channels.v1` does
+    not define versioned channels, and the channel a helper script or
+    ImageSetConfiguration mirrors shows that channel exists, not that
+    others are absent. A "channel absent" finding without the catalog
+    read is at most REASONED (issue #25).
 6. Report negative results explicitly — "searched repo X for symptom Y,
    no issue/PR matches" is evidence.
 
