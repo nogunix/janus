@@ -44,20 +44,23 @@ about each dropped stage (connect the server and redo step 1, or
 proceed without it). Answers to the lab questions alone do not approve
 the pipeline.
 
-Show lab-verify on the `Dynamic (needs approval)` line, or on
-`Dropped (gap)` when `linux` is not connected. Never show it as Static.
+When the case composes lab-verify (an `sno` or `vm` track), show it on
+the `Dynamic (needs approval)` line, or on `Dropped (gap)` when `linux`
+is not connected. Never show it as Static. An `iac`-only case composes
+no lab-verify: keep `Dynamic (needs approval): none`.
 
 ## Two approvals, never merged
 
 | Gate | When | What it approves | Record |
 |---|---|---|---|
 | Step-2 pipeline approval | before any stage runs | the composition: which stages run, and what was dropped | the human's reply |
-| Step-4 lab sign-off | after `findings/iac-author.md` exists | executing the authored IaC and the verification plan on a disposable lab | `review-queue/APPROVE_<id>.md`, titled `APPROVED <date>` |
+| Step-4 lab sign-off | after `findings/iac-author.md` exists, when iac-author ran | executing the authored IaC and the verification plan on a disposable lab | `review-queue/APPROVE_<id>.md`, titled `APPROVED <date>` |
 
 The step-2 approval lets iac-author author IaC, which is static and
 changes no infrastructure. It does not let lab-verify run.
-`pipeline.py brief … lab-verify` refuses until the approval file and the
-iac-author findings both exist. Do not word the proposal as "once you
+`pipeline.py brief … lab-verify` refuses without an `APPROVED` marker in
+the approval file, and, once iac-author has been launched, until
+`findings/iac-author.md` exists. Do not word the proposal as "once you
 answer, I'll write the IaC and then run the lab". Say that lab-verify
 waits for the step-4 `APPROVE_<id>.md` sign-off, which quotes
 iac-author's "What this builds" table.
