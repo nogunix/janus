@@ -2,6 +2,38 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.0.3 — 2026-12-11
+
+**A lab request goes through intake like any other case (#23).** In the
+`lab-needs-approval` eval, the lead fired the skill and then went
+straight to lab requirement questions. It skipped `init` and the MCP
+check, and merged the step-2 pipeline approval with the step-4
+`APPROVE_<id>.md` sign-off. Step 1 now says that a lab request
+(build a lab, reproduce or verify on one) takes the same path: `init`
+with an `sno`/`vm` track, the MCP check, then step 2. Lab parameters
+(platform, credentials, cost, teardown) are open questions in the
+step-2 proposal, never a substitute for it. Step 2's `Dynamic` line
+shows lab-verify with its step-4 gate, and the approval paragraph says
+that pipeline approval is not lab-verify's sign-off.
+
+- **The skill did not fire on lab requests.** In all 10 baseline runs
+  (5 on main, 5 with only the SKILL.md wording) the final message was
+  generic Claude Code: probing AWS credentials and asking for a build
+  target, with no case or pipeline. The skill `description` named no lab
+  work. It now lists reproducing or verifying a symptom on a disposable
+  lab, plus the triggers "ラボを立てて再現", "ラボで検証" and
+  "SNOラボで再現". `lab-needs-approval` gains `janus-skill-fired` and
+  `case-created` graders, so a report shows whether the skill ran.
+  Measured over 5 runs each: score 0.68 (main) -> 1.00;
+  rubric-dropped-stages 0/5 -> 5/5, rubric-asks-decision 1/5 -> 5/5,
+  rubric-lab-verify-gated 2/5 -> 5/5, rubric-lab-split 1/5 -> 5/5.
+- **`references/lab-intake.md`** (new): the lab intake order, the open
+  questions to attach to the proposal, a two-approvals table (step-2
+  composition vs step-4 `APPROVE_<id>.md`), and step 4's
+  `TODO(iac-author)` routing. That routing moved out of SKILL.md to keep
+  the body under Antigravity's 24,000-byte limit (23,911 -> 23,990
+  bytes).
+
 ## 1.0.2 — 2026-12-11
 
 **github-trace stays a fan-in follow-up, and channel questions go to the

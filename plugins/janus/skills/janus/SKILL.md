@@ -5,13 +5,15 @@ description: >-
   OpenShift-Virtualization (CNV/KubeVirt). Case types: kernel crash &
   forensics (vmcore / panic / Oops / OOM / hung-task / guest crash, via
   drgn), upgrade & cross-version compatibility analysis, CVE/errata impact
-  assessment, operator/component behavior investigation, release diffing.
+  assessment, operator/component behavior investigation, release diffing,
+  and reproducing or verifying a symptom on a disposable lab (SNO/ROSA/ARO,
+  IaC authored first, execution behind a human approval gate).
   Correlates symptoms with CVE/errata/KB via okp (plus versioned-source
   tracing when a source-index server is registered), and produces a
   ranked-hypothesis report handed off to a human review queue.
   Read-only, sandboxed; never spoofs guardrails. Triggers: "vmcoreを解析", "このpanicの原因", "OOM調査",
   "アップグレード互換性を調査", "CVEの影響評価", "オペレータの挙動を調査",
-  "バージョン間の差分を調査".
+  "バージョン間の差分を調査", "ラボを立てて再現", "ラボで検証", "SNOラボで再現".
 ---
 
 # JANUS — OpenShift research & investigation pipeline
@@ -115,6 +117,8 @@ Mechanical steps run through `scripts/pipeline.py`; the lead keeps the judgment 
 
 ### 1. Intake: read/derive the case and decide the composition
 
+**Lab requests** (build a lab, reproduce or verify on one) take this same path: `init` with an `sno`/`vm` track, the MCP check, step 2. Lab parameters (platform, credentials, cost, teardown) are open questions in the step-2 proposal, never a substitute for it. Read `references/lab-intake.md` first.
+
 `mode = artifact` includes `crash-analyze`; `theme` does not unless `debug` is in `tracks`. `init` writes and seals `case.yaml`, runs `caselint.py`, and prints the composition (for an existing `case.yaml`, run `caselint.py cases/<id>`):
 
 ```bash
@@ -142,14 +146,14 @@ Pipeline for <case-id>:
 
   Static (autonomous): doc-search (sonnet), source-trace (sonnet)
   Live read: none | cluster-diag on context <cluster_context> (API <url>)
-  Dynamic (needs approval): none
+  Dynamic (needs approval): none | lab-verify (step-4 APPROVE_<id>.md)
   Dropped (gap): none | <stage> (no <server>)
   → Proceed?
 ```
 
 Only stages that will run go in the Static/Live/Dynamic lines; `{ }` may show the composed pipeline when `Dropped (gap)` names the rest. The `Live read` line names the context and API server (`oc config current-context`, `oc whoami --show-server`), never "current" — approving it is cluster-diag's gate.
 
-Once the human approves (or amends), go to step 3.
+Once the human approves (or amends), go to step 3. This approval is not lab-verify's step-4 sign-off.
 
 ### 3. Fan out the static stages
 
@@ -197,7 +201,7 @@ If the pipeline has a dynamic stage:
 2. Approved → launch `lab-verify`, after `findings/iac-author.md` exists when `iac-author` is composed (`brief … lab-verify` refuses until both hold).
 3. Rejected → skip; pass to `synthesize` as a gap.
 
-If `iac-author` has `status: failed` or unresolved `TODO(iac-author)` markers, do not launch `lab-verify`. Route each marker by who can close it: *provider argument, module version, lint finding* → `iac-author`; *cloud-service semantics* → step-5a supplement or `doc-search` (`iac-author` has no cloud-doc tools); *live-cluster or real-credential question* → `lab-verify` in the approved window, if the marker names the probe command.
+If `iac-author` failed or left `TODO(iac-author)` markers, do not launch `lab-verify`; route them per `references/lab-intake.md`.
 
 ### 5. Fan in (collect) — and gap-driven follow-up
 
