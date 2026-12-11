@@ -14,7 +14,7 @@ same way every time and leaves the lead only the judgment calls.
     pipeline.py brief <case-dir> <stage> [--after P | --supplement-of P]
     pipeline.py status <case-dir> [--json]
     pipeline.py freeze <case-dir> [--failed STAGE ... --reason TEXT]
-    pipeline.py usage <case-dir> <run> [--total-tokens N ...] [--host H]
+    pipeline.py usage <case-dir> <run> [--total-tokens N ...] [--ended-at now|ISO] [--host H]
     pipeline.py metrics <case-dir | cases-dir> [--json]
     pipeline.py handoff <case-dir> --status done|needs_human [--skip CHECK ...]
 
@@ -51,9 +51,11 @@ usage    appends the token usage the host reported for one subagent run
          recorded. `status` totals it and lists runs with no record.
 metrics  reads one case or every case under a directory and prints the
          figures issue #30 asks for: investigation runs vs max_stage_runs,
-         deepest hop vs max_depth and what ended the loop, crash-analyze
-         rounds used, per-stage model/tool_calls/duration_s, usage totals,
-         and peak concurrency computed from the usage ledger. Read-only.
+         deepest hop vs max_depth and which limits were reached (never why
+         the loop stopped: that is the lead's unrecorded judgment),
+         crash-analyze rounds used, per-stage model/tool_calls/duration_s,
+         usage totals, and peak concurrency from the usage rows that carry
+         `ended_at` and `duration_ms` (unknown otherwise). Read-only.
 handoff  checks review-queue/{DONE,NEEDS_HUMAN}_<id>.md exists; for `done`
          also requires `gates.py` to exit 0 and `sendback.py status` not to
          ESCALATE; then runs `chain.py close`.
@@ -701,6 +703,13 @@ def cmd_usage(args):
             f"{args.run} is not a briefed run of this case — use the brief's output "
             f"stem ({', '.join(sorted(known)) or 'none briefed yet'})")
     row = {"run": args.run, "stage": known[args.run], "at": _now(), **figures}
+    if args.ended_at:
+        ended = _now() if args.ended_at == "now" else args.ended_at
+        try:
+            datetime.strptime(ended, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            raise PipelineError("--ended-at takes `now` or a UTC time like 2026-12-11T09:30:00Z")
+        row["ended_at"] = ended
     if args.host:
         row["host"] = args.host
     path = case_dir / USAGE
@@ -718,11 +727,13 @@ ROUND_RE = re.compile(r"^### Round (\d+)\b", re.M)
 
 
 def peak_concurrency(rows):
-    """Most runs whose [at - duration_ms, at] intervals overlap; None when no
-    usage row carries both fields."""
+    """Most runs whose [ended_at - duration_ms, ended_at] intervals overlap;
+    None when no usage row carries both. `at` (when `usage` ran) is never a
+    stand-in for the end time: runs recorded together later would look
+    concurrent."""
     events = []
     for row in rows:
-        at, ms = row.get("at"), row.get("duration_ms")
+        at, ms = row.get("ended_at"), row.get("duration_ms")
         if not isinstance(at, str) or not isinstance(ms, int):
             continue
         try:
@@ -758,18 +769,15 @@ def case_metrics(case_dir):
         found = [int(n) for n in ROUND_RE.findall(ca.read_text(encoding="utf-8"))]
         rounds = max(found) if found else 0
     deepest = max((int(r.get("depth", 1)) for r in inv), default=0)
-    if not inv:
-        ended = "no briefs (pre-pipeline.py case or not started)"
-    elif len(inv) >= b["max_stage_runs"]:
-        ended = "budget"
-    elif deepest >= b["max_depth"]:
-        ended = "depth reached (some hop)"
-    else:
-        ended = "converged or no routable gap"
+    # Facts only: why the lead stopped (converged, no routable gap, a limit)
+    # is its own judgment and is not recorded, so it is not inferred here.
     return {
         "case": case_dir.name,
+        "briefed": bool(inv),
         "runs": len(inv), "max_stage_runs": b["max_stage_runs"],
-        "deepest": deepest, "max_depth": b["max_depth"], "ended": ended,
+        "deepest": deepest, "max_depth": b["max_depth"],
+        "budget_exhausted": bool(inv) and len(inv) >= b["max_stage_runs"],
+        "max_depth_reached": bool(inv) and deepest >= b["max_depth"],
         "crash_analyze_rounds": rounds,
         "stages": stages,
         "usage_total": usage_totals(case_dir)["total"],
@@ -794,12 +802,17 @@ def cmd_metrics(args):
         if "error" in r:
             print(f"{r['case']}: skipped ({r['error']})")
             continue
+        if not r["briefed"]:
+            print(f"{r['case']}: no briefs (pre-pipeline.py case or not started)")
+            continue
+        limits = [n for n, hit in (("budget", r["budget_exhausted"]),
+                                   ("max_depth", r["max_depth_reached"])) if hit]
         rounds = "" if r["crash_analyze_rounds"] is None else f", crash-analyze rounds {r['crash_analyze_rounds']}/5"
         peak = "" if r["peak_concurrency"] is None else f", peak concurrency {r['peak_concurrency']}"
         tokens = r["usage_total"].get("total_tokens")
         tok = "" if tokens is None else f", {tokens} tokens"
         print(f"{r['case']}: runs {r['runs']}/{r['max_stage_runs']}, depth {r['deepest']}/{r['max_depth']}, "
-              f"ended: {r['ended']}{rounds}{peak}{tok}")
+              f"limits reached: {', '.join(limits) or 'none'}{rounds}{peak}{tok}")
     return 0
 
 
@@ -1074,6 +1087,9 @@ def parser():
     u.add_argument("run", help="the brief's output stem, e.g. doc-search or source-trace-github-supplement")
     for f in USAGE_FIELDS:
         u.add_argument("--" + f.replace("_", "-"), dest=f, type=int, metavar="N")
+    u.add_argument("--ended-at", metavar="now|ISO",
+                   help="when the run ended (UTC); `now` when recording as it returns. "
+                        "Peak concurrency uses only this, never the recording time")
     u.add_argument("--host", choices=("claude-code", "antigravity"))
 
     m = sub.add_parser("metrics", help="loop, round, usage and concurrency figures per case (issue #30)")

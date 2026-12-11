@@ -55,13 +55,13 @@ Aggregate across cases:
 | **Track coverage** | Investigations where all feasible tracks ran | >90% |
 | **Timeout rate** | Agent timeouts / total agent runs | <5% |
 | **Mean time to report** | Intake to report hand-off | Decreasing |
-| **Loop budget use** | Investigation runs / `max_stage_runs`, and what ended the loop (budget, depth, converged) | Few cases end on budget |
+| **Loop budget use** | Investigation runs / `max_stage_runs`; cases that exhausted the budget or reached `max_depth` | Few cases exhaust the budget |
 | **crash-analyze rounds** | Rounds used / 5; share of runs that stop on the cap | Cap rarely hit |
 | **Tokens per completed case** | Sum of `audit/usage/runs.jsonl` per case that reached DONE | Decreasing at equal hit rate |
 
 Read the last three from `python3 <skill-dir>/scripts/pipeline.py metrics cases --json`
-(per case: runs vs budget, deepest hop, what ended the loop, crash-analyze
-rounds, per-stage model / tool_calls / duration_s, usage totals, peak
+(per case: runs vs budget, deepest hop, which limits were reached — not why
+the lead stopped, which is not recorded — crash-analyze rounds, per-stage model / tool_calls / duration_s, usage totals, peak
 concurrency). Cases from before `pipeline.py` have no briefs and report
 `no briefs`; leave them out of these three metrics. A proposal to change a
 loop cap or a stage's model or effort cites these figures (model, case

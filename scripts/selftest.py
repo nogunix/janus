@@ -2041,6 +2041,29 @@ def test_mcp_boundary_hook():
                           input='{"toolCall": oops', capture_output=True, text=True)
     check(proc.returncode == 0 and json.loads(proc.stdout).get("decision") == "deny",
           "mcp-boundary: the CLI emits an Antigravity deny on an unparsable payload")
+    # Host from the command line, not the payload (PR #33 review)
+    for raw, what in [('{"toolC', "payload truncated before the toolCall key"),
+                      ("", "empty payload"),
+                      ("[" * 3000 + "]" * 3000, "deeply nested JSON (RecursionError)")]:
+        is_agy, reason = mb.evaluate(raw, "antigravity")
+        check(is_agy and reason and "could not check this call" in reason,
+              f"mcp-boundary: --host antigravity fails closed on {what}")
+        check(mb.evaluate(raw, "claude-code") == (False, None) and mb.evaluate(raw)[1] is None,
+              f"mcp-boundary: Claude Code fails open on {what}")
+    check(mb.evaluate(json.dumps({"tool_name": "mcp__ansible__ansible_navigator", "tool_input": {}}),
+                      "antigravity")[0] is True,
+          "mcp-boundary: --host overrides the host the payload shape suggests")
+    check(mb.host_arg(["--host", "antigravity"]) == "antigravity"
+          and mb.host_arg(["--host=claude-code"]) == "claude-code" and mb.host_arg([]) is None,
+          "mcp-boundary: --host parses in both forms")
+    proc = subprocess.run([sys.executable, str(HOOKS / "mcp-boundary.py"), "--host", "antigravity"],
+                          input='{"toolC', capture_output=True, text=True)
+    check(proc.returncode == 0 and json.loads(proc.stdout).get("decision") == "deny",
+          "mcp-boundary: the CLI with --host antigravity denies a truncated payload")
+    proc = subprocess.run([sys.executable, str(HOOKS / "mcp-boundary.py")],
+                          input="[" * 3000 + "]" * 3000, capture_output=True, text=True)
+    check(proc.returncode == 0 and not proc.stdout.strip(),
+          "mcp-boundary: the CLI on Claude Code exits 0 without a traceback on deep nesting")
 
     check(
         mb.denied_reason("mcp__ansible__ansible_navigator", {}) is not None
@@ -2180,6 +2203,11 @@ def test_mcp_boundary_hook():
 
     sync_mod = load("sync-agy-agents", Path(__file__).resolve().parent)
     check(not sync_mod.check_tracked_sync(), "dual-host sync: tracked plugin.json and hooks.json match")
+    agy_cmds = [h["command"] for groups in sync_mod.build_agy_hooks(
+        json.loads((PLUGIN / "hooks/hooks.json").read_text()))["janus"].values()
+        for g in groups for h in g["hooks"]]
+    check(agy_cmds and all(c.endswith(" --host antigravity") for c in agy_cmds),
+          "dual-host sync: every generated Antigravity hook command passes --host antigravity")
     try:
         sync_mod.build_agy_hooks({"hooks": {"PreToolUse": [{"matcher": "UnknownTool", "hooks": []}]}})
         unmapped_rejected = False
@@ -2375,12 +2403,25 @@ def test_pipeline():
               and p1["crash_analyze_rounds"] is None and "doc-search" in p1["stages"],
               "pipeline metrics: budget use, usage totals and per-stage frontmatter per case")
         check(pl.peak_concurrency([
-            {"at": "2026-12-11T00:10:00Z", "duration_ms": 300000},
-            {"at": "2026-12-11T00:12:00Z", "duration_ms": 300000},
-            {"at": "2026-12-11T00:30:00Z", "duration_ms": 60000},
-            {"at": "2026-12-11T00:31:00Z"}]) == 2
+            {"ended_at": "2026-12-11T00:10:00Z", "duration_ms": 300000},
+            {"ended_at": "2026-12-11T00:12:00Z", "duration_ms": 300000},
+            {"ended_at": "2026-12-11T00:30:00Z", "duration_ms": 60000},
+            {"ended_at": "2026-12-11T00:31:00Z"}]) == 2
               and pl.peak_concurrency([{"run": "x"}]) is None,
               "pipeline metrics: peak concurrency from overlapping usage intervals; None without data")
+        check(pl.peak_concurrency([
+            {"at": "2026-12-11T01:00:00Z", "duration_ms": 300000},
+            {"at": "2026-12-11T01:00:00Z", "duration_ms": 300000}]) is None,
+              "pipeline metrics: the recording time is never used as a run's end time")
+        check(p1["briefed"] and p1["budget_exhausted"] == (p1["runs"] >= p1["max_stage_runs"])
+              and p1["max_depth_reached"] == (p1["deepest"] >= p1["max_depth"])
+              and "ended" not in p1,
+              "pipeline metrics: limits reached are facts; no inferred stop reason")
+        rc, out = run("usage", case, "doc-search", "--duration-ms", "1000", "--ended-at", "now")
+        rc2, out2 = run("usage", case, "doc-search", "--ended-at", "yesterday", "--tool-uses", "1")
+        check(rc == 0 and pl.read_usage(case)[-1].get("ended_at", "").endswith("Z")
+              and rc2 == 1 and "--ended-at takes" in out2,
+              "pipeline usage: --ended-at now stamps the end time; a malformed one is refused")
         art = pl.render_brief(case, {"mode": "artifact"},
                               {"stage": "synthesize", "output": "results/synthesis.md", "depth": 1})
         check(str(pl.REFERENCES / "report-template-artifact.md") in art

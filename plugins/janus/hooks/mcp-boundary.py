@@ -43,6 +43,11 @@ Claude Code (`mcp__*`) and Antigravity (`call_mcp_tool` / `mcp_*`):
        `OAuthClient`, `OAuthClientAuthorization`, `TokenRequest`,
        `ServiceAccountToken`).
 
+Host identity comes from the hook command line: the generated Antigravity
+registration (`plugins/janus/hooks.json`, written by
+`scripts/sync-agy-agents.py`) passes `--host antigravity`. Without the flag
+the host is inferred from the payload, which a truncated payload can hide.
+
 Fail direction (issue #31): on Claude Code the static `tools:` grants are
 the first layer, so a payload this hook cannot parse, or an exception in
 it, still exits 0 (fail-open, like the other hooks). On Antigravity this
@@ -300,36 +305,60 @@ def fail_closed_reason(what: str) -> str:
     )
 
 
-def evaluate(raw: str) -> tuple[bool, str | None]:
+def evaluate(raw: str, host: str | None = None) -> tuple[bool, str | None]:
     """(is_antigravity, deny reason or None) for a raw PreToolUse payload.
 
     Fail-open on Claude Code, fail-closed on Antigravity (module docstring).
+    `host` ("antigravity" / "claude-code") comes from the command line and
+    wins over anything inferred from the payload.
     """
-    looks_agy = '"toolCall"' in raw
+    trusted = {"antigravity": True, "claude-code": False}.get(host or "")
+    agy = trusted if trusted is not None else '"toolCall"' in raw
+
+    def fail(what: str) -> tuple[bool, str | None]:
+        return agy, fail_closed_reason(what) if agy else None
+
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        return looks_agy, fail_closed_reason("payload is not valid JSON") if looks_agy else None
+        return fail("payload is not valid JSON")
+    except Exception as e:  # RecursionError on deep nesting, MemoryError, ...
+        return fail(f"{type(e).__name__} while decoding the payload")
     if not isinstance(data, dict):
-        return looks_agy, fail_closed_reason("payload is not a JSON object") if looks_agy else None
+        return fail("payload is not a JSON object")
     try:
         is_agy, tool_name, tool_args = parse_event(data)
+        if trusted is not None:
+            is_agy = trusted
+        agy = is_agy
         if not isinstance(tool_args, dict):
-            return is_agy, fail_closed_reason("tool arguments are not a JSON object") if is_agy else None
+            return fail("tool arguments are not a JSON object")
         return is_agy, denied_reason(str(tool_name), tool_args)
     except Exception as e:  # a bug here must not open the boundary on agy
-        is_agy = looks_agy or "toolCall" in data
-        if is_agy:
-            return True, fail_closed_reason(f"{type(e).__name__} in the hook")
-        return False, None
+        if trusted is None:
+            agy = agy or "toolCall" in data
+        return fail(f"{type(e).__name__} in the hook")
+
+
+def host_arg(argv: list[str]) -> str | None:
+    """`--host antigravity|claude-code` from the hook command line."""
+    for i, arg in enumerate(argv):
+        if arg == "--host" and i + 1 < len(argv):
+            return argv[i + 1]
+        if arg.startswith("--host="):
+            return arg.split("=", 1)[1]
+    return None
 
 
 def main() -> None:
+    host = host_arg(sys.argv[1:])
     try:
         raw = sys.stdin.read()
     except Exception:
+        if host == "antigravity":
+            json.dump(deny_payload(fail_closed_reason("stdin could not be read"), True), sys.stdout)
         sys.exit(0)
-    is_agy, reason = evaluate(raw)
+    is_agy, reason = evaluate(raw, host)
     if reason:
         json.dump(deny_payload(reason, is_antigravity=is_agy), sys.stdout)
     sys.exit(0)

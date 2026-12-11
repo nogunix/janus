@@ -242,10 +242,10 @@ pipeline.py init <id> --mode theme --theme "<question>" --tracks documentation,s
 pipeline.py brief cases/<id> doc-search            # deterministic brief → audit/briefs/
 pipeline.py status cases/<id>                      # findings on disk, budget, digest
 pipeline.py brief cases/<id> jira-trace --after doc-search   # a budgeted follow-up hop
-pipeline.py usage cases/<id> doc-search --total-tokens 41200   # host-reported usage → audit/usage/
+pipeline.py usage cases/<id> doc-search --total-tokens 41200 --ended-at now   # usage → audit/usage/
 pipeline.py freeze cases/<id>                      # lint, verify, anchor map, seal, lock
 pipeline.py handoff cases/<id> --status done       # gates.py + sendback check, chain.py close
-pipeline.py metrics cases                          # runs vs budget, rounds, tokens, concurrency
+pipeline.py metrics cases                          # runs vs budget, limits hit, rounds, tokens
 ```
 
 **Budgeted convergence loop.** Follow-ups no longer stop at a fixed one
