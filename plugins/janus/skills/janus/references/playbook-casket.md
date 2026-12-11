@@ -78,6 +78,15 @@ through `4.22` mounts — holding exactly two RHACS releases between them.
   or symbols the question needs, so the lead can launch the follow-up
   (case: JANUS-030).
 
+- **casket does not index OLM catalog (FBC) metadata.** Published
+  channels (`stable-X.Y`, `eus-X.Y`), `defaultChannel` and upgrade edges
+  live in the per-index file-based catalog, not in the operator source
+  or bundle annotations. Do not answer a channel question from casket;
+  hand it to github-trace in Gaps, naming the catalog repo (RHOAI:
+  `red-hat-data-services/RHOAI-Build-Config`,
+  `catalog/v4.<minor>/<package>/catalog.yaml`) and every OCP index minor
+  in scope.
+
 **2. Use `list_versions` to confirm availability** — and enumerate ALL
 casket phases/mounts where the component (or its counterparts in other
 layers) exists, not just the first match. Casket phase ids (2026-07-11

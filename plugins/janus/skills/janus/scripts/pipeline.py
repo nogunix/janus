@@ -296,6 +296,31 @@ def render_case(args, case_id):
     return "\n".join(lines) + "\n"
 
 
+# A GitHub reference the case question itself names: a github.com URL, an
+# owner/repo#N or bare #N, "PR"/"pull request"/"issue" with a number, or a
+# 7-40 hex commit SHA with at least one digit.
+GITHUB_REF = re.compile(
+    r"github\.com/|[\w.-]+/[\w.-]+#\d+|(?<![\w&])#\d+\b"
+    r"|\b(?:PR|pull request|issue)\s*#?\d+|\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b",
+    re.IGNORECASE)
+
+
+def github_upfront_warning(args):
+    """github-trace is a conditional follow-up; warn when a case composes it
+    up front with no GitHub reference in its question (issue #24)."""
+    tracks = [t.strip() for t in (args.tracks or "").split(",")]
+    if "github" not in tracks:
+        return None
+    text = "\n".join([args.theme or ""] + list(args.objective or []))
+    if GITHUB_REF.search(text):
+        return None
+    return ("warning: tracks include github, but the theme and objectives name no "
+            "GitHub PR, issue or commit. github-trace is a conditional follow-up: "
+            "compose it at fan-in for a gap the initial stages cannot close "
+            "(SKILL.md step 5), not up front. With casket connected it mostly "
+            "duplicates source-trace on weaker branch-head pins.")
+
+
 def cmd_init(args):
     case_dir = Path(args.cases_dir) / args.case_id
     case_yaml = case_dir / "case.yaml"
@@ -314,6 +339,9 @@ def cmd_init(args):
     if rc == 0:
         case = load_case(case_dir)
         print("composition: " + render_composition(case))
+        warning = github_upfront_warning(args)
+        if warning:
+            print(warning)
     return rc
 
 

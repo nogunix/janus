@@ -8,7 +8,7 @@ The script's docstring is the full reference; this is the working subset.
 
 | Command | Does | Exit |
 |---|---|---|
-| `init <id> --mode theme\|artifact [--theme T] [--vmcore P] [--coredump P] [--tracks a,b] [--scope OCP=4.20[,4.19]] [--objective O ...] [--related-case ID ...] [--report-language en\|ja] [--max-stage-runs N] [--max-depth N] [--cases-dir cases]` | writes `cases/<id>/case.yaml` plus `artifacts/ audit/ findings/ results/`, seals it, runs `caselint.py`, prints the composition. Refuses an existing `case.yaml`. | caselint's |
+| `init <id> --mode theme\|artifact [--theme T] [--vmcore P] [--coredump P] [--tracks a,b] [--scope OCP=4.20[,4.19]] [--objective O ...] [--related-case ID ...] [--report-language en\|ja] [--max-stage-runs N] [--max-depth N] [--cases-dir cases]` | writes `cases/<id>/case.yaml` plus `artifacts/ audit/ findings/ results/`, seals it, runs `caselint.py`, prints the composition. Refuses an existing `case.yaml`. Warns (non-fatal) when `--tracks` has `github` but the theme and objectives name no PR, issue or commit — github-trace is a fan-in follow-up. | caselint's |
 | `brief <case> <stage> [--after P \| --supplement-of P [--source TAG]] [--platform azure\|aws\|none] [--append FILE ...]` | prints the brief and writes it to `audit/briefs/<output-stem>.md` | 0, or 1 refused |
 | `status <case> [--json]` | briefed stages vs `findings/` on disk, never-launched composed stages, budget, VERIFIED findings, objectives, `findings.py digest` | 0 complete, 3 outstanding, 1 lint FAIL |
 | `freeze <case> [--failed STAGE ... --reason TEXT]` | missing-file check → `findings.py lint` → `chain.py verify` → `audit/anchor-map.tsv` → `chain.py seal` → `chain.py lock` | 0, or 1 refused (nothing sealed or locked) |
