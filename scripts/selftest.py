@@ -16,6 +16,7 @@ no MCP servers; stdlib-only, like validate.py. Exit 1 on any failure.
 import errno
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -2002,6 +2003,45 @@ def test_close():
 def test_mcp_boundary_hook():
     mb = load("mcp-boundary", HOOKS)
 
+    # Fail direction (#31): fail-open on Claude Code, fail-closed on Antigravity.
+    agy = lambda args: json.dumps({"toolCall": {"name": "call_mcp_tool", "args": args}})
+    cc_bad = [("{bad", "invalid JSON"), ("[1]", "non-object payload"),
+              (json.dumps({"tool_name": "mcp__x__y", "tool_input": [1]}), "non-object tool_input")]
+    for raw, what in cc_bad:
+        check(mb.evaluate(raw) == (False, None),
+              f"mcp-boundary: Claude Code {what} fails open")
+    for raw, what in [('{"toolCall": oops', "invalid JSON"),
+                      (json.dumps({"toolCall": {"name": "call_mcp_tool", "args": [1]}}),
+                       "non-object args")]:
+        is_agy, reason = mb.evaluate(raw)
+        check(is_agy and reason and "could not check this call" in reason,
+              f"mcp-boundary: Antigravity {what} fails closed")
+    for arguments, what in [("{kind: Secret", "unparsable string"), ("[1]", "JSON list"), (7, "number")]:
+        is_agy, reason = mb.evaluate(agy({"ServerName": "openshift-mcp",
+                                          "ToolName": "resources_get", "Arguments": arguments}))
+        check(reason and "cannot check its arguments" in reason,
+              f"mcp-boundary: call_mcp_tool Arguments as {what} is denied")
+    for arguments in (None, "", "  ", {}, '{"kind": "Pod"}'):
+        check(mb.evaluate(agy({"ServerName": "openshift-mcp", "ToolName": "resources_get",
+                               "Arguments": arguments})) == (True, None),
+              f"mcp-boundary: call_mcp_tool Arguments {arguments!r} still allowed")
+    real = mb.denied_reason
+    def boom(*a):
+        raise RuntimeError("bug")
+    mb.denied_reason = boom
+    try:
+        is_agy, reason = mb.evaluate(agy({"ServerName": "x", "ToolName": "y"}))
+        check(is_agy and reason and "RuntimeError" in reason,
+              "mcp-boundary: an exception in the hook fails closed on Antigravity")
+        check(mb.evaluate(json.dumps({"tool_name": "mcp__x__y", "tool_input": {}})) == (False, None),
+              "mcp-boundary: an exception in the hook fails open on Claude Code")
+    finally:
+        mb.denied_reason = real
+    proc = subprocess.run([sys.executable, str(HOOKS / "mcp-boundary.py")],
+                          input='{"toolCall": oops', capture_output=True, text=True)
+    check(proc.returncode == 0 and json.loads(proc.stdout).get("decision") == "deny",
+          "mcp-boundary: the CLI emits an Antigravity deny on an unparsable payload")
+
     check(
         mb.denied_reason("mcp__ansible__ansible_navigator", {}) is not None
         and mb.denied_reason("mcp__ansible__ade_setup_environment", {}) is not None
@@ -2225,6 +2265,31 @@ def test_pipeline():
         rc, out = run("brief", case, "doc-search")
         brief = (case / "audit" / "briefs" / "doc-search.md").read_text()
         check(rc == 0 and brief == out, "pipeline brief: stdout is the brief written to audit/briefs/")
+        proc = subprocess.run([sys.executable, str(pl.SKILL_DIR / "scripts" / "pipeline.py"),
+                               "brief", str(case), "doc-search"], capture_output=True, text=True)
+        check("# launch: Agent type janus:doc-search" in proc.stderr
+              and "janus:" not in proc.stdout,
+              "pipeline brief: stderr names the namespaced subagent type; the brief itself does not")
+
+        # usage (#32): append per run, fail open with no figures, totals in status
+        rc, out = run("usage", case, "doc-search")
+        check(rc == 0 and "notice: no usage figures" in out
+              and not (case / pl.USAGE).exists(),
+              "pipeline usage: no figures is a notice and records nothing")
+        rc, out = run("usage", case, "source-trace", "--total-tokens", "5")
+        check(rc == 1 and "not a briefed run" in out,
+              "pipeline usage: refuses a run that was never briefed")
+        rc, out = run("usage", case, "doc-search", "--total-tokens", "12000",
+                      "--tool-uses", "9", "--duration-ms", "41000", "--host", "claude-code")
+        run("usage", case, "doc-search", "--total-tokens", "3000")
+        tot = pl.usage_totals(case)
+        check(rc == 0 and tot["runs"]["doc-search"]["total_tokens"] == 15000
+              and tot["runs"]["doc-search"]["records"] == 2
+              and tot["total"]["tool_uses"] == 9 and tot["recorded"] == ["doc-search"],
+              "pipeline usage: a relaunch's usage adds to the same run")
+        check(Path(pl.USAGE).parent != Path("audit") and pl.USAGE.startswith("audit/")
+              and pl.USAGE not in (case / "chain.jsonl").read_text(),
+              "pipeline usage: the ledger is unsealed and outside the top-level audit/* the lock covers")
         check(f"python3 {pl.SKILL_DIR}/scripts/findings.py lint cases/P1/findings/doc-search.md" in brief
               and not any(p in brief.split("## Stage contract")[1]
                           for p in ("<skill-dir>", "<id>", "<stage>")),
@@ -2297,6 +2362,25 @@ def test_pipeline():
               and "report-template-artifact" not in out
               and str(pl.REFERENCES / "report-revision.md") in out,
               "pipeline brief: synthesize gets only the report template matching mode: theme")
+        rc, out = run("usage", case, "synthesis", "--total-tokens", "40000")
+        check(rc == 0 and "synthesis" in pl.usage_totals(case)["recorded"],
+              "pipeline usage: synthesize's usage records after freeze (the lock does not cover it)")
+
+        # metrics (#30)
+        rc, out = run("metrics", cases, "--json")
+        rows = json.loads(out)
+        p1 = next(r for r in rows if r["case"] == "P1")
+        check(rc == 0 and p1["max_stage_runs"] == 3 and p1["runs"] >= 1
+              and p1["usage_total"]["total_tokens"] >= 55000
+              and p1["crash_analyze_rounds"] is None and "doc-search" in p1["stages"],
+              "pipeline metrics: budget use, usage totals and per-stage frontmatter per case")
+        check(pl.peak_concurrency([
+            {"at": "2026-12-11T00:10:00Z", "duration_ms": 300000},
+            {"at": "2026-12-11T00:12:00Z", "duration_ms": 300000},
+            {"at": "2026-12-11T00:30:00Z", "duration_ms": 60000},
+            {"at": "2026-12-11T00:31:00Z"}]) == 2
+              and pl.peak_concurrency([{"run": "x"}]) is None,
+              "pipeline metrics: peak concurrency from overlapping usage intervals; None without data")
         art = pl.render_brief(case, {"mode": "artifact"},
                               {"stage": "synthesize", "output": "results/synthesis.md", "depth": 1})
         check(str(pl.REFERENCES / "report-template-artifact.md") in art

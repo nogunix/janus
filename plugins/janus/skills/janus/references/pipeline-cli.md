@@ -12,6 +12,8 @@ The script's docstring is the full reference; this is the working subset.
 | `brief <case> <stage> [--after P \| --supplement-of P [--source TAG]] [--platform azure\|aws\|none] [--append FILE ...]` | prints the brief and writes it to `audit/briefs/<output-stem>.md` | 0, or 1 refused |
 | `status <case> [--json]` | briefed stages vs `findings/` on disk, never-launched composed stages, budget, VERIFIED findings, objectives, `findings.py digest` | 0 complete, 3 outstanding, 1 lint FAIL |
 | `freeze <case> [--failed STAGE ... --reason TEXT]` | missing-file check → `findings.py lint` → `chain.py verify` → `audit/anchor-map.tsv` → `chain.py seal` → `chain.py lock` | 0, or 1 refused (nothing sealed or locked) |
+| `usage <case> <run> [--total-tokens N] [--input-tokens N] [--output-tokens N] [--cache-read-tokens N] [--cache-write-tokens N] [--tool-uses N] [--duration-ms N] [--host claude-code\|antigravity]` | appends one subagent run's host-reported usage to `audit/usage/runs.jsonl` (`<run>` = the brief's output stem). Run it when each stage returns, with the figures the host gave (Claude Code: `total_tokens`, `tool_uses`, `duration_ms` in the Agent result). Telemetry for loop and effort measurements: unsealed, outside the fan-in lock, so synthesize and localize record after `freeze`. No figures → a notice, nothing recorded; `status` totals it and lists unrecorded runs. | 0; 1 on an unbriefed run |
+| `metrics <case \| cases-dir> [--json]` | read-only: per case, investigation runs vs `max_stage_runs`, deepest hop vs `max_depth` and what ended the loop, crash-analyze rounds used, per-stage `model` / `tool_calls` / `duration_s`, usage totals and peak concurrency (from the usage ledger's end times and durations). self-improver reads it; cases from before `pipeline.py` report `no briefs`. | 0 |
 | `handoff <case> --status done\|needs_human [--skip CHECK ...]` | requires `review-queue/{DONE,NEEDS_HUMAN}_<id>.md`; for `done` also `gates.py` exit 0 and no `sendback.py` ESCALATE; then `chain.py close` | close's, or 1 refused |
 
 ## Budget accounting
@@ -23,6 +25,7 @@ The script's docstring is the full reference; this is the working subset.
 - **Depth**: a brief with no parent is depth 1. `--after P` and
   `--supplement-of P` are depth(P) + 1. A parent that was never briefed
   but has a lead-written `findings/P.md` counts as depth 1.
+  Example: `crash-analyze → source-trace → jira-trace` is depth 3.
 - A second run of a stage that already has `findings/<stage>.md` must be
   a supplement (`--supplement-of`), written to
   `findings/<parent>-<source>-supplement.md`. The brief names the first

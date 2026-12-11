@@ -65,6 +65,9 @@ answer, I'll write the IaC and then run the lab". Say that lab-verify
 waits for the step-4 `APPROVE_<id>.md` sign-off, which quotes
 iac-author's "What this builds" table.
 
+Lab work the lead runs itself still writes a `findings/<stage>.md` that
+passes `findings.py lint`.
+
 ## Step 4: routing `TODO(iac-author)` markers
 
 Do not launch lab-verify if iac-author has `status: failed` or any
