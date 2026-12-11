@@ -54,6 +54,8 @@ python3 plugins/janus/skills/janus/scripts/pipeline.py init <id> --mode theme|ar
 python3 plugins/janus/skills/janus/scripts/pipeline.py brief cases/<id> <stage> [--after P | --supplement-of P] [--append FILE]
 python3 plugins/janus/skills/janus/scripts/pipeline.py status cases/<id> [--json]
 python3 plugins/janus/skills/janus/scripts/pipeline.py freeze cases/<id> [--failed STAGE --reason TEXT]
+python3 plugins/janus/skills/janus/scripts/pipeline.py usage cases/<id> <run> --total-tokens N [--tool-uses N --duration-ms N --ended-at now]
+python3 plugins/janus/skills/janus/scripts/pipeline.py metrics cases [--json]
 python3 plugins/janus/skills/janus/scripts/pipeline.py handoff cases/<id> --status done|needs_human
 python3 plugins/janus/skills/janus/scripts/agy_pipeline_workflow.py cases/<id> --stages a,b [--dry-run]
 python3 plugins/janus/skills/janus/scripts/caselint.py cases/<id>
@@ -238,7 +240,12 @@ accidentally removing load-bearing discipline:
   tools (ansible/terraform runs, Atlassian writes, GitHub writes, AWS
   `call_aws`/`run_script`, Kubernetes mutations and pod launches) and
   argument-level credential reads (`configuration_view`, `Secret` /
-  OAuth-token resources) that a grant list cannot see.
+  OAuth-token resources) that a grant list cannot see. Unlike the other
+  hooks it fails closed on Antigravity, where it is the only MCP boundary:
+  an unparsable payload or a hook exception denies the call there, while
+  Claude Code (static grants first) stays fail-open. The host comes from
+  `--host antigravity`, which `sync-agy-agents.py` appends to every
+  generated Antigravity hook command, never from the payload.
   `evidence-chain.py` is the PostToolUse auto-seal.
 
 Checks are deliberately fail-open where they cannot prove a negative — an

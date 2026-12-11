@@ -2,6 +2,56 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.1.0 — 2026-12-11
+
+**Follow-ups from a harness audit (#29–#32).** A harness audit run against
+Claude Opus 5.5 and Claude Sonnet 5.5 found one shadowing hazard, one
+boundary that failed open where it was the only boundary, and loop values
+nobody had measured. This release fixes the first two and adds the
+recording needed for the third.
+
+- **Launch stages as `janus:<stage>` (#29).** SKILL.md step 3 names the
+  subagent type, and `pipeline.py brief` prints it to stderr. A
+  project-local agent with the same bare name (for example an older
+  install's `synthesize`, which wrote `results/report.md` and had no
+  `Edit` tool) would otherwise be launched in place of the plugin stage.
+- **`mcp-boundary.py` fails closed on Antigravity (#31).** On Antigravity
+  the hook is the only MCP boundary, because static `tools:` grants do not
+  apply there. An unparsable payload or an exception in the hook now
+  denies the call there, with a reason that names the failure. Claude
+  Code keeps fail-open behind its static grants. The host comes from the
+  hook command line (`--host antigravity`, added by
+  `scripts/sync-agy-agents.py` to every generated Antigravity hook), not
+  from the payload, so a payload truncated before its `toolCall` key is
+  still denied there. Decoder failures such as `RecursionError` on deeply
+  nested JSON follow the same per-host policy. A `call_mcp_tool` whose
+  `Arguments` is not a JSON object is denied on both hosts, since the
+  argument checks (such as `kind: Secret`) cannot see inside it. Before
+  this change, an unparsable `Arguments` string was read as `{}` and
+  passed.
+- **`pipeline.py usage` (#32).** Records the token usage the host
+  reports for each subagent run in `audit/usage/runs.jsonl`. It is
+  telemetry, not evidence: unsealed and outside the fan-in lock, so
+  synthesize and localize can record after `freeze`. With no figures it
+  prints a notice and records nothing. `--ended-at now` stamps the run's
+  end time; the recording time is never used in its place. `status`
+  totals it and lists runs with no record.
+- **`pipeline.py metrics` (#30).** Read-only figures per case: investigation
+  runs vs `max_stage_runs`, deepest hop vs `max_depth` and which limits
+  were reached (not why the lead stopped, which is not recorded),
+  crash-analyze rounds used, per-stage `model` / `tool_calls` /
+  `duration_s`, usage totals, and peak concurrency from usage rows that carry an end
+  time and a duration.
+  self-improver reads it, and a proposal to change a loop cap, model or
+  effort must cite its figures. No case on record has the data yet: every
+  existing case predates `pipeline.py` and has no briefs. So crash-analyze's
+  5 rounds, `max_stage_runs` 8 / `max_depth` 3, the 4-stage parallelism
+  cap and the unset per-stage `effort` stay as they are until cases
+  recorded with 1.1.0 can be measured.
+- **SKILL.md size**: two lines moved out to make room (the depth example
+  to `references/pipeline-cli.md`, the lab-findings rule to
+  `references/lab-intake.md`); the body is 23,962 bytes.
+
 ## 1.0.3 — 2026-12-11
 
 **A lab request goes through intake like any other case (#23).** In the

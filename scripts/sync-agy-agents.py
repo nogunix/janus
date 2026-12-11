@@ -100,9 +100,13 @@ def build_agy_hooks(claude_hooks_data: dict[str, Any], plugin_name: str = "janus
             for h in group.get("hooks", []):
                 h_copy = dict(h)
                 if "command" in h_copy:
+                    # `--host antigravity` tells a hook which host runs it
+                    # without trusting the payload, which may be truncated
+                    # (mcp-boundary.py fails closed only on Antigravity).
+                    # Hooks that ignore their arguments are unaffected.
                     h_copy["command"] = h_copy["command"].replace(
                         "${CLAUDE_PLUGIN_ROOT}/", "./"
-                    )
+                    ) + " --host antigravity"
                 converted_hooks.append(h_copy)
             converted_groups.append(
                 {

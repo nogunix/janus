@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"./hooks/secret-safety.py\"",
+            "command": "python3 \"./hooks/secret-safety.py\" --host antigravity",
             "timeout": 5
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"./hooks/evidence-shell.py\"",
+            "command": "python3 \"./hooks/evidence-shell.py\" --host antigravity",
             "timeout": 5
           }
         ]
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"./hooks/mcp-boundary.py\"",
+            "command": "python3 \"./hooks/mcp-boundary.py\" --host antigravity",
             "timeout": 5
           }
         ]
@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"./hooks/evidence-lock.py\"",
+            "command": "python3 \"./hooks/evidence-lock.py\" --host antigravity",
             "timeout": 5
           }
         ]
@@ -46,7 +46,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"./hooks/findings-truncation.py\"",
+            "command": "python3 \"./hooks/findings-truncation.py\" --host antigravity",
             "timeout": 5
           }
         ]
@@ -56,7 +56,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"./hooks/evidence-drift.py\"",
+            "command": "python3 \"./hooks/evidence-drift.py\" --host antigravity",
             "timeout": 5
           }
         ]
@@ -68,7 +68,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"./hooks/evidence-chain.py\"",
+            "command": "python3 \"./hooks/evidence-chain.py\" --host antigravity",
             "timeout": 10
           }
         ]

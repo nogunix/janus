@@ -14,6 +14,8 @@ same way every time and leaves the lead only the judgment calls.
     pipeline.py brief <case-dir> <stage> [--after P | --supplement-of P]
     pipeline.py status <case-dir> [--json]
     pipeline.py freeze <case-dir> [--failed STAGE ... --reason TEXT]
+    pipeline.py usage <case-dir> <run> [--total-tokens N ...] [--ended-at now|ISO] [--host H]
+    pipeline.py metrics <case-dir | cases-dir> [--json]
     pipeline.py handoff <case-dir> --status done|needs_human [--skip CHECK ...]
 
 init     writes cases/<id>/case.yaml (+ artifacts/ audit/ findings/
@@ -43,6 +45,17 @@ freeze   refuses while an active stage has no findings file (unless named
          with --failed, which records an audit note instead), then runs
          `findings.py lint`, `chain.py verify`, saves `anchors.py` output
          to audit/anchor-map.tsv, and runs `chain.py seal` and `lock`.
+usage    appends the token usage the host reported for one subagent run
+         to audit/usage/runs.jsonl (telemetry for issue #30's measurements;
+         unsealed, outside the lock). No figures = a notice, nothing
+         recorded. `status` totals it and lists runs with no record.
+metrics  reads one case or every case under a directory and prints the
+         figures issue #30 asks for: investigation runs vs max_stage_runs,
+         deepest hop vs max_depth and which limits were reached (never why
+         the loop stopped: that is the lead's unrecorded judgment),
+         crash-analyze rounds used, per-stage model/tool_calls/duration_s,
+         usage totals, and peak concurrency from the usage rows that carry
+         `ended_at` and `duration_ms` (unknown otherwise). Read-only.
 handoff  checks review-queue/{DONE,NEEDS_HUMAN}_<id>.md exists; for `done`
          also requires `gates.py` to exit 0 and `sendback.py status` not to
          ESCALATE; then runs `chain.py close`.
@@ -93,6 +106,15 @@ TRACK_STAGES = {
 DYNAMIC_STAGES = ("lab-verify",)
 BRIEFS = "audit/briefs"
 ANCHOR_MAP = "audit/anchor-map.tsv"
+# In a subdirectory like briefs/, so the fan-in lock (top-level audit/*)
+# never blocks recording synthesize's usage after freeze. Telemetry, not
+# evidence: it is not sealed.
+USAGE = "audit/usage/runs.jsonl"
+# Token fields a host may report for a subagent run (issue #32). Claude Code
+# reports total_tokens / tool_uses / duration_ms with an Agent result; a host
+# that also splits billing classes fills the four class fields.
+USAGE_FIELDS = ("total_tokens", "input_tokens", "output_tokens",
+                "cache_read_tokens", "cache_write_tokens", "tool_uses", "duration_ms")
 META_RE = re.compile(r"^<!-- pipeline: (\{.*\}) -->$")
 STAGE_ROW_RE = re.compile(r"^\| \*\*([a-z-]+)\*\* \|")
 CONTRACT_RE = re.compile(r"```\n(Stage contract:\n.*?)```", re.S)
@@ -619,6 +641,178 @@ def cmd_brief(args):
               f"depth {meta['depth']}/{b['max_depth']})", file=sys.stderr)
     else:
         print(f"# brief: {path}", file=sys.stderr)
+    # Bare names can resolve to a same-named project-local agent with an
+    # older contract; the plugin's own stage is namespaced (issue #29).
+    print(f"# launch: Agent type janus:{meta['stage']} (Claude Code plugin); "
+          f"invoke_subagent {meta['stage']} (Antigravity)", file=sys.stderr)
+    return 0
+
+
+# --- usage -----------------------------------------------------------------
+
+def read_usage(case_dir):
+    path = Path(case_dir) / USAGE
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def usage_totals(case_dir):
+    """Per-run and case totals from audit/usage/runs.jsonl; runs without a row are
+    listed as unrecorded, never counted as zero."""
+    rows = read_usage(case_dir)
+    by_run = {}
+    for row in rows:
+        key = row.get("run")
+        if not key:
+            continue
+        agg = by_run.setdefault(key, {"stage": row.get("stage"), "records": 0})
+        agg["records"] += 1
+        for f in USAGE_FIELDS:
+            if isinstance(row.get(f), int):
+                agg[f] = agg.get(f, 0) + row[f]
+    recorded = {Path(r["output"]).stem for r in runs(case_dir)} & set(by_run)
+    unrecorded = sorted({Path(r["output"]).stem for r in runs(case_dir)} - set(by_run))
+    total = {f: sum(v.get(f, 0) for v in by_run.values()) for f in USAGE_FIELDS
+             if any(f in v for v in by_run.values())}
+    return {"runs": by_run, "total": total, "recorded": sorted(recorded), "unrecorded": unrecorded}
+
+
+def cmd_usage(args):
+    """Append one subagent run's usage to audit/usage/runs.jsonl.
+
+    Fails open: with no figures (the host reported none) it prints a notice
+    and records nothing."""
+    case_dir = Path(args.case_dir)
+    figures = {f: getattr(args, f) for f in USAGE_FIELDS if getattr(args, f) is not None}
+    if not figures:
+        print(f"notice: no usage figures given for {args.run} — nothing recorded "
+              "(the host reported none); status lists it as unrecorded")
+        return 0
+    known = {Path(r["output"]).stem: r["stage"] for r in runs(case_dir)}
+    if args.run not in known:
+        raise PipelineError(
+            f"{args.run} is not a briefed run of this case — use the brief's output "
+            f"stem ({', '.join(sorted(known)) or 'none briefed yet'})")
+    row = {"run": args.run, "stage": known[args.run], "at": _now(), **figures}
+    if args.ended_at:
+        ended = _now() if args.ended_at == "now" else args.ended_at
+        try:
+            datetime.strptime(ended, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            raise PipelineError("--ended-at takes `now` or a UTC time like 2026-12-11T09:30:00Z")
+        row["ended_at"] = ended
+    if args.host:
+        row["host"] = args.host
+    path = case_dir / USAGE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    print(f"recorded usage for {args.run}: "
+          + ", ".join(f"{k}={v}" for k, v in figures.items()))
+    return 0
+
+
+# --- metrics ---------------------------------------------------------------
+
+ROUND_RE = re.compile(r"^### Round (\d+)\b", re.M)
+
+
+def peak_concurrency(rows):
+    """Most runs whose [ended_at - duration_ms, ended_at] intervals overlap;
+    None when no usage row carries both. `at` (when `usage` ran) is never a
+    stand-in for the end time: runs recorded together later would look
+    concurrent."""
+    events = []
+    for row in rows:
+        at, ms = row.get("ended_at"), row.get("duration_ms")
+        if not isinstance(at, str) or not isinstance(ms, int):
+            continue
+        try:
+            end = datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").timestamp()
+        except ValueError:
+            continue
+        events += [(end - ms / 1000, 1), (end, -1)]
+    if not events:
+        return None
+    peak = cur = 0
+    for _, step in sorted(events, key=lambda e: (e[0], e[1])):
+        cur += step
+        peak = max(peak, cur)
+    return peak
+
+
+def case_metrics(case_dir):
+    """One case's measurements for issue #30: loop budget use, crash-analyze
+    rounds, per-stage model / tool_calls / duration, usage, concurrency."""
+    case_dir = Path(case_dir)
+    case = load_case(case_dir)
+    b = budget(case)
+    inv = investigation_runs(case_dir)
+    fnd = _load("findings")
+    stages = {}
+    for path in sorted((case_dir / "findings").glob("*.md")):
+        meta = fnd.parse(path)[0]
+        stages[path.stem] = {k: meta.get(k) for k in ("model", "status", "tool_calls", "duration_s")
+                             if meta.get(k) not in (None, "")}
+    ca = case_dir / "findings" / "crash-analyze.md"
+    rounds = None
+    if ca.is_file():
+        found = [int(n) for n in ROUND_RE.findall(ca.read_text(encoding="utf-8"))]
+        rounds = max(found) if found else 0
+    deepest = max((int(r.get("depth", 1)) for r in inv), default=0)
+    # Facts only: why the lead stopped (converged, no routable gap, a limit)
+    # is its own judgment and is not recorded, so it is not inferred here.
+    return {
+        "case": case_dir.name,
+        "briefed": bool(inv),
+        "runs": len(inv), "max_stage_runs": b["max_stage_runs"],
+        "deepest": deepest, "max_depth": b["max_depth"],
+        "budget_exhausted": bool(inv) and len(inv) >= b["max_stage_runs"],
+        "max_depth_reached": bool(inv) and deepest >= b["max_depth"],
+        "crash_analyze_rounds": rounds,
+        "stages": stages,
+        "usage_total": usage_totals(case_dir)["total"],
+        "peak_concurrency": peak_concurrency(read_usage(case_dir)),
+    }
+
+
+def cmd_metrics(args):
+    root = Path(args.case_dir)
+    dirs = [root] if (root / "case.yaml").is_file() else sorted(
+        d for d in root.iterdir() if (d / "case.yaml").is_file())
+    rows = []
+    for d in dirs:
+        try:
+            rows.append(case_metrics(d))
+        except Exception as exc:  # noqa: BLE001 — one bad case must not hide the rest
+            rows.append({"case": d.name, "error": f"{type(exc).__name__}: {exc}"})
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    for r in rows:
+        if "error" in r:
+            print(f"{r['case']}: skipped ({r['error']})")
+            continue
+        if not r["briefed"]:
+            print(f"{r['case']}: no briefs (pre-pipeline.py case or not started)")
+            continue
+        limits = [n for n, hit in (("budget", r["budget_exhausted"]),
+                                   ("max_depth", r["max_depth_reached"])) if hit]
+        rounds = "" if r["crash_analyze_rounds"] is None else f", crash-analyze rounds {r['crash_analyze_rounds']}/5"
+        peak = "" if r["peak_concurrency"] is None else f", peak concurrency {r['peak_concurrency']}"
+        tokens = r["usage_total"].get("total_tokens")
+        tok = "" if tokens is None else f", {tokens} tokens"
+        print(f"{r['case']}: runs {r['runs']}/{r['max_stage_runs']}, depth {r['deepest']}/{r['max_depth']}, "
+              f"limits reached: {', '.join(limits) or 'none'}{rounds}{peak}{tok}")
     return 0
 
 
@@ -675,6 +869,7 @@ def gather(case_dir):
         "objectives": [str(o) for o in (case.get("objectives") or [])] if isinstance(case.get("objectives"), list) else [],
         "verified": verified,
         "frozen": (case_dir / ANCHOR_MAP).is_file(),
+        "usage": usage_totals(case_dir),
     }
 
 
@@ -718,6 +913,12 @@ def cmd_status(args):
     print(f"VERIFIED findings: {len(state['verified'])}"
           + (f" ({', '.join(state['verified'])})" if state["verified"] else ""))
     print("frozen: " + ("yes (audit/anchor-map.tsv)" if state["frozen"] else "no"))
+    use = state["usage"]
+    if use["recorded"]:
+        print("usage: " + ", ".join(f"{k}={v}" for k, v in use["total"].items())
+              + f" over {len(use['recorded'])} run(s)")
+    if use["unrecorded"] and state["active"]:
+        print("usage unrecorded: " + ", ".join(use["unrecorded"]))
     print("== digest ==")
     print(digest.rstrip())
     return rc
@@ -881,6 +1082,20 @@ def parser():
                    help="treat a silent stage as failed (repeatable; needs --reason)")
     f.add_argument("--reason")
 
+    u = sub.add_parser("usage", help="record one subagent run's token usage in audit/usage/runs.jsonl")
+    u.add_argument("case_dir")
+    u.add_argument("run", help="the brief's output stem, e.g. doc-search or source-trace-github-supplement")
+    for f in USAGE_FIELDS:
+        u.add_argument("--" + f.replace("_", "-"), dest=f, type=int, metavar="N")
+    u.add_argument("--ended-at", metavar="now|ISO",
+                   help="when the run ended (UTC); `now` when recording as it returns. "
+                        "Peak concurrency uses only this, never the recording time")
+    u.add_argument("--host", choices=("claude-code", "antigravity"))
+
+    m = sub.add_parser("metrics", help="loop, round, usage and concurrency figures per case (issue #30)")
+    m.add_argument("case_dir", help="one case directory, or the cases/ directory for all of them")
+    m.add_argument("--json", action="store_true")
+
     h = sub.add_parser("handoff", help="check gates and the review-queue file, then close")
     h.add_argument("case_dir")
     h.add_argument("--status", required=True, choices=("done", "needs_human"))
@@ -898,6 +1113,8 @@ def main(argv):
             "init": cmd_init,
             "brief": cmd_brief,
             "status": cmd_status,
+            "usage": cmd_usage,
+            "metrics": cmd_metrics,
             "freeze": cmd_freeze,
             "handoff": cmd_handoff,
         }[args.cmd](args)

@@ -42,6 +42,20 @@ Claude Code (`mcp__*`) and Antigravity (`call_mcp_tool` / `mcp_*`):
        objects (`Secret`, `OAuthAccessToken`, `OAuthAuthorizeToken`,
        `OAuthClient`, `OAuthClientAuthorization`, `TokenRequest`,
        `ServiceAccountToken`).
+
+Host identity comes from the hook command line: the generated Antigravity
+registration (`plugins/janus/hooks.json`, written by
+`scripts/sync-agy-agents.py`) passes `--host antigravity`. Without the flag
+the host is inferred from the payload, which a truncated payload can hide.
+
+Fail direction (issue #31): on Claude Code the static `tools:` grants are
+the first layer, so a payload this hook cannot parse, or an exception in
+it, still exits 0 (fail-open, like the other hooks). On Antigravity this
+hook is the only MCP boundary, so the same failures deny the call
+(fail-closed) with a reason that names the parse failure. A
+`call_mcp_tool` whose `Arguments` is not a JSON object (an unparsable
+string, a list, a number) is denied on either host: the argument-level
+checks cannot see inside it.
 """
 from __future__ import annotations
 
@@ -171,6 +185,10 @@ def parse_event(data: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
     return False, data.get("tool_name", ""), data.get("tool_input") or {}
 
 
+class UnparsableCall(ValueError):
+    """An MCP call whose arguments the boundary cannot inspect."""
+
+
 def resolve_mcp_call(
     tool_name: str, tool_args: dict[str, Any]
 ) -> tuple[str, str, dict[str, Any]] | None:
@@ -179,15 +197,19 @@ def resolve_mcp_call(
         server = str(tool_args.get("ServerName") or "")
         tool = str(tool_args.get("ToolName") or "")
         raw_args = tool_args.get("Arguments")
-        if isinstance(raw_args, str):
-            try:
-                mcp_args = json.loads(raw_args) if raw_args.strip() else {}
-            except json.JSONDecodeError:
-                mcp_args = {}
+        if raw_args is None or (isinstance(raw_args, str) and not raw_args.strip()):
+            mcp_args = {}
         elif isinstance(raw_args, dict):
             mcp_args = raw_args
+        elif isinstance(raw_args, str):
+            try:
+                mcp_args = json.loads(raw_args)
+            except json.JSONDecodeError:
+                raise UnparsableCall(f"`Arguments` for `{tool}` is not valid JSON")
         else:
-            mcp_args = {}
+            mcp_args = None
+        if not isinstance(mcp_args, dict):
+            raise UnparsableCall(f"`Arguments` for `{tool}` is not a JSON object")
         return server, tool, mcp_args
 
     if tool_name.startswith("mcp__"):
@@ -207,7 +229,14 @@ def resolve_mcp_call(
 
 def denied_reason(tool_name: str, tool_args: dict[str, Any]) -> str | None:
     """Return a human-readable deny reason if the MCP call violates boundaries."""
-    resolved = resolve_mcp_call(tool_name, tool_args)
+    try:
+        resolved = resolve_mcp_call(tool_name, tool_args)
+    except UnparsableCall as e:
+        return (
+            f"Blocked: {e}, so the MCP boundary cannot check its arguments "
+            "(for example a `kind: Secret` read). Resend the call with "
+            "`Arguments` as a JSON object."
+        )
     if resolved is None:
         return None
     server, tool, mcp_args = resolved
@@ -267,17 +296,69 @@ def deny_payload(reason: str, is_antigravity: bool = False) -> dict[str, Any]:
     }
 
 
-def main() -> None:
+def fail_closed_reason(what: str) -> str:
+    return (
+        f"Blocked: the JANUS MCP boundary hook could not check this call "
+        f"({what}). On Antigravity this hook is the only MCP boundary, so an "
+        "unchecked call is denied. Retry the call; if it keeps failing, report "
+        "the hook failure to the lead rather than routing around it."
+    )
+
+
+def evaluate(raw: str, host: str | None = None) -> tuple[bool, str | None]:
+    """(is_antigravity, deny reason or None) for a raw PreToolUse payload.
+
+    Fail-open on Claude Code, fail-closed on Antigravity (module docstring).
+    `host` ("antigravity" / "claude-code") comes from the command line and
+    wins over anything inferred from the payload.
+    """
+    trusted = {"antigravity": True, "claude-code": False}.get(host or "")
+    agy = trusted if trusted is not None else '"toolCall"' in raw
+
+    def fail(what: str) -> tuple[bool, str | None]:
+        return agy, fail_closed_reason(what) if agy else None
+
     try:
-        data = json.load(sys.stdin)
+        data = json.loads(raw)
     except json.JSONDecodeError:
-        sys.exit(0)
+        return fail("payload is not valid JSON")
+    except Exception as e:  # RecursionError on deep nesting, MemoryError, ...
+        return fail(f"{type(e).__name__} while decoding the payload")
     if not isinstance(data, dict):
+        return fail("payload is not a JSON object")
+    try:
+        is_agy, tool_name, tool_args = parse_event(data)
+        if trusted is not None:
+            is_agy = trusted
+        agy = is_agy
+        if not isinstance(tool_args, dict):
+            return fail("tool arguments are not a JSON object")
+        return is_agy, denied_reason(str(tool_name), tool_args)
+    except Exception as e:  # a bug here must not open the boundary on agy
+        if trusted is None:
+            agy = agy or "toolCall" in data
+        return fail(f"{type(e).__name__} in the hook")
+
+
+def host_arg(argv: list[str]) -> str | None:
+    """`--host antigravity|claude-code` from the hook command line."""
+    for i, arg in enumerate(argv):
+        if arg == "--host" and i + 1 < len(argv):
+            return argv[i + 1]
+        if arg.startswith("--host="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def main() -> None:
+    host = host_arg(sys.argv[1:])
+    try:
+        raw = sys.stdin.read()
+    except Exception:
+        if host == "antigravity":
+            json.dump(deny_payload(fail_closed_reason("stdin could not be read"), True), sys.stdout)
         sys.exit(0)
-    is_agy, tool_name, tool_args = parse_event(data)
-    if not isinstance(tool_args, dict):
-        sys.exit(0)
-    reason = denied_reason(tool_name, tool_args)
+    is_agy, reason = evaluate(raw, host)
     if reason:
         json.dump(deny_payload(reason, is_antigravity=is_agy), sys.stdout)
     sys.exit(0)

@@ -83,10 +83,10 @@ The **lead creates `cases/<id>/case.yaml` at intake**; no stage ever writes it.
 
 Optional fields:
 - `version_scope` — product version(s) in scope, grouped by product (e.g. `OCP: ["4.20"]`, `RHEL: ["9.6"]`). A scope entry matches its own z-streams (`4.16` covers `4.16.55`); `versioncheck.py` uses it to flag off-scope drift.
-- `related_cases` — ids of earlier cases this one continues. A `done` case is never reopened for a new objective: new scope gets a new case naming the old one here. Lab work the lead runs itself still writes a `findings/<stage>.md` that passes `findings.py lint`.
+- `related_cases` — ids of earlier cases this one continues. A `done` case is never reopened for a new objective: new scope gets a new case naming the old one here.
 - `cluster_context` — kubeconfig context cluster-diag reads; required with the `cluster` track (caselint FAILs without it).
 - `report_language` — `en` (default) or `ja`. Headings, table headers and the label vocabulary stay English in both modes (gate C2/section and mechanical checks read them by name). `ja` composes `localize` and enables `prosecheck.py`.
-- `max_stage_runs` (default `8`), `max_depth` (default `3`) — the step-5 loop budget: investigation stage runs, and follow-up hops deep (`crash-analyze → source-trace → jira-trace` is depth 3). `caselint.py` FAILs a non-positive-integer; `pipeline.py brief` enforces both.
+- `max_stage_runs` (default `8`), `max_depth` (default `3`) — the step-5 loop budget: investigation stage runs, and follow-up hops deep. `caselint.py` FAILs a non-positive-integer; `pipeline.py brief` enforces both.
 
 ---
 
@@ -157,7 +157,7 @@ Once the human approves (or amends), go to step 3. This approval is not lab-veri
 
 ### 3. Fan out the static stages
 
-Launch the approved static stages (and `cluster-diag`) simultaneously as background subagents (`Agent` / `invoke_subagent`), each with the stdout of:
+Launch the approved static stages (and `cluster-diag`) simultaneously as background subagents (`Agent` type `janus:<stage>` / `invoke_subagent`), each with the stdout of:
 
 ```bash
 python3 <skill-dir>/scripts/pipeline.py brief cases/<id> <stage> [--append <file> ...]
@@ -205,7 +205,7 @@ If `iac-author` failed or left `TODO(iac-author)` markers, do not launch `lab-ve
 
 ### 5. Fan in (collect) — and gap-driven follow-up
 
-**The findings file on disk is the authoritative completion signal.** On every wake while stages are outstanding, run `pipeline.py status cases/<id>`: briefed stages vs `findings/`, never-launched stages (→ gaps), budget, and the `findings.py digest` — read that, not the full files. Exit `0` = all files on disk (**proceed even if a notification never arrived**), `3` = outstanding, `1` = `lint FAIL` (have that stage fix its file before step 6). A stage with no file, silent well past its expected duration, is failed: `freeze --failed <stage> --reason "<why>"` notes it in `audit/` and proceeds.
+**The findings file on disk is the authoritative completion signal.** On every wake while stages are outstanding, run `pipeline.py status cases/<id>`: briefed stages vs `findings/`, never-launched stages (→ gaps), budget, and the `findings.py digest` — read that, not the full files. Exit `0` = all files on disk (**proceed even if a notification never arrived**), `3` = outstanding, `1` = `lint FAIL` (have that stage fix its file before step 6). A stage with no file, silent well past its expected duration, is failed: `freeze --failed <stage> --reason "<why>"` notes it in `audit/` and proceeds. Record each returned run's host-reported usage with `pipeline.py usage` (flags: `references/pipeline-cli.md`).
 
 **Budgeted convergence loop.** From the digest, route gaps to follow-up stages, read their findings, and repeat until the first of:
 - **converged** — every primary objective has `VERIFIED` evidence (`status` lists VERIFIED findings; whether they answer the objectives is the lead's call): stop early;
