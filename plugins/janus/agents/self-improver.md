@@ -61,8 +61,10 @@ Aggregate across cases:
 
 Read the last three from `python3 <skill-dir>/scripts/pipeline.py metrics cases --json`
 (per case: runs vs budget, deepest hop, which limits were reached — not why
-the lead stopped, which is not recorded — crash-analyze rounds, per-stage model / tool_calls / duration_s, usage totals, peak
-concurrency). Cases from before `pipeline.py` have no briefs and report
+the lead stopped, which is not recorded — crash-analyze rounds, per-stage model / status / `measured` usage, usage totals, peak
+concurrency). Compare per-stage effort on `measured` (the usage ledger); the
+`self_reported` tool_calls / duration_s come from the stage's own frontmatter
+and are estimates, not measurements. Cases from before `pipeline.py` have no briefs and report
 `no briefs`; leave them out of these three metrics. A proposal to change a
 loop cap or a stage's model or effort cites these figures (model, case
 set, date); without them it is a request to measure, not a change.

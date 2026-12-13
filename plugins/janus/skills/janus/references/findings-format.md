@@ -22,6 +22,13 @@ duration_s: <seconds>
 ---
 ```
 
+`tool_calls` and `duration_s` are the stage's own estimate: a stage cannot
+read its own token or wall-clock counters, and in practice the figures
+come out rounded and far off (600 s written, 136 s measured). Fill them in
+anyway; `pipeline.py metrics` shows them as `self_reported`, and effort
+comparisons read the `measured` figures the lead records with
+`pipeline.py usage`.
+
 `model` records **what ran, not what was assigned**. The Model strategy
 table is the declared assignment; the cost de-escalation and refusal
 ladders both substitute a different model legitimately and silently, so

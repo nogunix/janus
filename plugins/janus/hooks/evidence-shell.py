@@ -21,7 +21,10 @@ fine.
 
 Detection is lexical (the command text), so it is a backstop, not a
 proof: a script file that writes a sealed path it builds at runtime is
-not seen. `chain.py verify` still catches that afterwards.
+not seen. `chain.py verify` still catches that afterwards. Tokens are
+resolved against the hook's cwd and against every `cd` / `pushd` target
+in the command, so `cd cases/<id>/results && python3 ... open('synthesis.md',
+'w')` -- a bare filename relative to the `cd` -- is caught too (#34).
 
 Fail-open by design (same rationale as evidence-chain.py): any error
 exits 0 silently.
@@ -45,6 +48,14 @@ TRACKED = re.compile(
 CANDIDATE = re.compile(
     r"""(?P<path>(?:[^\s'"`;|&<>()=]*/)?"""
     r"""(?:case\.yaml|verdict\.md|(?:findings|results)/[^\s'"`;|&<>()/]+\.md|audit/[^\s'"`;|&<>()/]+))"""
+)
+# A bare filename (no directory part), resolved against the cwd and any
+# `cd` target -- the shape a script run from inside results/ uses.
+BARE = re.compile(
+    r"""(?<![\w./~-])(?P<path>\w[\w.-]*\.(?:md|yaml|log|tsv|jsonl|json|txt))(?![\w/])"""
+)
+CD = re.compile(
+    r"""(?:^|&&|\|\||;|\n)\s*(?:cd|pushd)\s+(?P<dir>'[^']*'|"[^"]*"|[^\s;&|]+)"""
 )
 SEGMENT_SPLIT = re.compile(r"\|\||&&|[;|&\n]")
 PREFIX_CMDS = {"sudo", "env", "command", "nohup", "time", "xargs"}
@@ -149,20 +160,48 @@ def _is_write(command, token, start):
     return None
 
 
+def _base_dirs(command, cwd):
+    """The hook's cwd plus every `cd` / `pushd` target, each resolved
+    against the directory the previous `cd` left the shell in."""
+    dirs, cur = [str(cwd)], str(cwd)
+    for m in CD.finditer(command):
+        target = m.group("dir").strip("'\"")
+        if not target or target == "-":
+            continue
+        cur = str(_resolve(target, cur))
+        dirs.append(cur)
+    return dirs
+
+
+def _candidates(command, cwd):
+    """(token, start, base_dir) for every path-looking token, against
+    every directory the command may run it from."""
+    bases = _base_dirs(command, cwd)
+    for m in CANDIDATE.finditer(command):
+        for base in bases:
+            yield m.group("path"), m.start("path"), base
+    for m in BARE.finditer(command):
+        for base in bases:
+            yield m.group("path"), m.start("path"), base
+
+
 def shell_write_reason(tool_name, command, cwd):
     """The deny reason if `command` writes a sealed evidence file, else None."""
     if tool_name not in BASH_TOOLS or not command:
         return None
     interp_write = bool(INTERPRETER.search(command) and INTERP_WRITE.search(command))
-    for m in CANDIDATE.finditer(command):
-        token = m.group("path")
-        path = _resolve(token, cwd)
+    seen = set()
+    for token, start, base in _candidates(command, cwd):
+        path = _resolve(token, base)
+        if path in seen:
+            continue
+        seen.add(path)
         tm = TRACKED.match(str(path))
         if not tm or not path.is_file():
             continue
         if not _sealed(tm.group("case"), tm.group("rel")):
             continue
-        how = _is_write(command, token, m.start("path"))
+        how = _is_write(command, token, start)
         if not how and interp_write:
             how = "a script that writes files"
         if not how:
