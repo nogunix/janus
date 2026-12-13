@@ -369,6 +369,15 @@ def test_evidence_shell_hook():
               and not denied(f"cd {case}/results && wc -l synthesis-en.md > /tmp/n.txt")
               and not denied(f"cd {case}/results && echo x > draft.md"),
               "shell hook still allows reads and new files after a cd")
+        # PR #38 review: a read earlier in the command must not hide a later write,
+        # and a token resolves against the directory in effect where it appears.
+        check(denied(f"cat {rel}/results/synthesis-en.md; echo y > {rel}/results/synthesis-en.md"),
+              "shell hook checks every occurrence: a read does not mask a later redirect")
+        other = root / "cases" / "2026-01-02-other"
+        (other / "audit").mkdir(parents=True)
+        check(not denied(f"cd {other}/audit && echo x > 10-note.md", case / "audit")
+              and denied(f"echo x > 10-note.md; cd {other}/audit", case / "audit"),
+              "shell hook resolves a bare name against the cd in effect at that point, not every cd")
 
         # seal CLI: a changed sealed file is refused without a reason.
         (case / "audit" / "10-note.md").write_text("n\nappended by shell\n")
@@ -2466,7 +2475,8 @@ def test_pipeline():
         u = pl.transcript_usage(tr)
         check(u == {"total_tokens": 228, "input_tokens": 5, "output_tokens": 30,
                     "cache_read_tokens": 300, "cache_write_tokens": 55, "tool_uses": 3,
-                    "duration_ms": 60500, "ended_at": "2026-12-13T09:00:20Z"},
+                    "duration_ms": 60500, "started_at": "2026-12-12T09:00:00Z",
+                    "ended_at": "2026-12-13T09:00:20Z"},
               "pipeline usage: transcript figures dedupe per call, last-call total, idle gaps excluded")
         check(pl.transcript_usage(tr, idle_gap_s=10**6)["duration_ms"] > 86_400_000,
               "pipeline usage: --idle-gap-s widens what counts as active time")
@@ -2477,6 +2487,15 @@ def test_pipeline():
               and rows[0]["total_tokens"] == 228 and rows[0]["source"] == "transcript"
               and rows[0]["ended_at"] == "2026-12-13T09:00:20Z" and "replaced" in out,
               "pipeline usage: --from-transcript records, flags win, --replace drops earlier rows")
+        check(rows[0]["started_at"] == "2026-12-12T09:00:00Z"
+              and not (case / (pl.USAGE + ".tmp")).exists()
+              and any(r["run"] == "synthesis" for r in pl.read_usage(case)),
+              "pipeline usage: --replace swaps in a complete ledger and keeps other runs; started_at kept")
+        # PR #38 review: an idle-gapped run's elapsed span, not its active time, sets overlap
+        check(pl.peak_concurrency([
+            {"started_at": "2026-12-12T00:00:00Z", "ended_at": "2026-12-13T00:00:20Z", "duration_ms": 60000},
+            {"ended_at": "2026-12-12T00:00:20Z", "duration_ms": 10000}]) == 2,
+              "pipeline metrics: peak concurrency uses started_at when a row has it")
         rc, out = run("usage", case, "doc-search", "--from-transcript", str(Path(td) / "nope.jsonl"))
         check(rc == 1 and "no such file" in out, "pipeline usage: a missing transcript is refused")
         # #37: measured usage apart from the stage's self-report
@@ -2485,6 +2504,9 @@ def test_pipeline():
               and stg.get("self_reported") == {"tool_calls": "1", "duration_s": "1"}
               and "tool_calls" not in stg,
               "pipeline metrics: measured usage per stage, frontmatter kept apart as self_reported")
+        syn = pl.case_metrics(case)["stages"].get("synthesis", {})
+        check(syn.get("stage") == "synthesize" and syn.get("measured", {}).get("total_tokens") == 40000,
+              "pipeline metrics: report stages with no findings file still get measured usage")
         art = pl.render_brief(case, {"mode": "artifact"},
                               {"stage": "synthesize", "output": "results/synthesis.md", "depth": 1})
         check(str(pl.REFERENCES / "report-template-artifact.md") in art

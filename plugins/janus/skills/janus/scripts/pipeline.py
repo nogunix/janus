@@ -726,7 +726,9 @@ def transcript_usage(path, idle_gap_s=IDLE_GAP_S):
     - tool_uses counts tool_use blocks;
     - duration_ms is active time: gaps over idle_gap_s are left out, so a
       stage parked on the lead overnight does not report a day of work;
-    - ended_at is the last record's timestamp."""
+    - started_at / ended_at are the first and last records' timestamps:
+      the elapsed span, which peak concurrency needs, kept apart from the
+      compressed active duration."""
     calls, order, tools, stamps = {}, [], 0, []
     with open(path, encoding="utf-8") as fh:
         for line in fh:
@@ -774,7 +776,9 @@ def transcript_usage(path, idle_gap_s=IDLE_GAP_S):
         stamps.sort()
         active = sum(b - a for a, b in zip(stamps, stamps[1:]) if b - a <= idle_gap_s)
         out["duration_ms"] = int(round(active * 1000))
-        out["ended_at"] = datetime.fromtimestamp(stamps[-1], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        out["started_at"] = datetime.fromtimestamp(stamps[0], timezone.utc).strftime(fmt)
+        out["ended_at"] = datetime.fromtimestamp(stamps[-1], timezone.utc).strftime(fmt)
     return out
 
 
@@ -811,12 +815,15 @@ def cmd_usage(args):
         row["ended_at"] = ended
     elif derived.get("ended_at"):
         row["ended_at"] = derived["ended_at"]
+    if derived.get("started_at") and row.get("ended_at") == derived.get("ended_at"):
+        row["started_at"] = derived["started_at"]
     if args.from_transcript:
         row["source"] = "transcript"
     if args.host:
         row["host"] = args.host
     path = case_dir / USAGE
     path.parent.mkdir(parents=True, exist_ok=True)
+    line_out = json.dumps(row, ensure_ascii=False) + "\n"
     replaced = 0
     if args.replace and path.is_file():
         keep = []
@@ -830,9 +837,14 @@ def cmd_usage(args):
                 replaced += 1
             else:
                 keep.append(line)
-        path.write_text("".join(k + "\n" for k in keep), encoding="utf-8")
-    with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        # Write the whole new ledger beside the old one and swap it in, so a
+        # failed write never truncates other runs' rows (PR #38 review).
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("".join(k + "\n" for k in keep) + line_out, encoding="utf-8")
+        tmp.replace(path)
+    else:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line_out)
     note = f" (replaced {replaced} earlier row(s))" if replaced else ""
     print(f"recorded usage for {args.run}{note}: "
           + ", ".join(f"{k}={v}" for k, v in figures.items()))
@@ -845,17 +857,22 @@ ROUND_RE = re.compile(r"^### Round (\d+)\b", re.M)
 
 
 def peak_concurrency(rows):
-    """Most runs whose [ended_at - duration_ms, ended_at] intervals overlap;
-    None when no usage row carries both. `at` (when `usage` ran) is never a
+    """Most runs whose [start, ended_at] intervals overlap; None when no
+    usage row carries an end and a start. The start is `started_at` when the
+    row has it (a transcript-derived row, whose duration_ms is active time
+    with idle gaps removed and so cannot be subtracted from the end), else
+    ended_at - duration_ms. `at` (when `usage` ran) is never a
     stand-in for the end time: runs recorded together later would look
     concurrent."""
     events = []
     for row in rows:
         at, ms = parse_utc(row.get("ended_at")), row.get("duration_ms")
-        if not at or not isinstance(ms, int):
+        st = parse_utc(row.get("started_at"))
+        if not at or not (st or isinstance(ms, int)):
             continue
         end = _epoch(at)
-        events += [(end - ms / 1000, 1), (end, -1)]
+        start = _epoch(st) if st else end - ms / 1000
+        events += [(start, 1), (end, -1)]
     if not events:
         return None
     peak = cur = 0
@@ -891,6 +908,14 @@ def case_metrics(case_dir):
         if reported:
             entry["self_reported"] = reported
         stages[path.stem] = entry
+    # Report stages (synthesize, localize) write under results/, so they have
+    # no findings file; their recorded usage still belongs per stage.
+    for run, agg in by_run.items():
+        if run in stages:
+            continue
+        measured = {f: agg[f] for f in ("tool_uses", "duration_ms", "total_tokens") if f in agg}
+        if measured:
+            stages[run] = {"stage": agg.get("stage"), "measured": measured}
     ca = case_dir / "findings" / "crash-analyze.md"
     rounds = None
     if ca.is_file():

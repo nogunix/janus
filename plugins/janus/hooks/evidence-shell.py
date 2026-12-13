@@ -21,9 +21,9 @@ fine.
 
 Detection is lexical (the command text), so it is a backstop, not a
 proof: a script file that writes a sealed path it builds at runtime is
-not seen. `chain.py verify` still catches that afterwards. Tokens are
-resolved against the hook's cwd and against every `cd` / `pushd` target
-in the command, so `cd cases/<id>/results && python3 ... open('synthesis.md',
+not seen. `chain.py verify` still catches that afterwards. Each token is
+resolved against the directory the shell is in at that point -- the
+hook's cwd, moved by every `cd` / `pushd` that precedes the token -- so `cd cases/<id>/results && python3 ... open('synthesis.md',
 'w')` -- a bare filename relative to the `cd` -- is caught too (#34).
 
 Fail-open by design (same rationale as evidence-chain.py): any error
@@ -160,29 +160,28 @@ def _is_write(command, token, start):
     return None
 
 
-def _base_dirs(command, cwd):
-    """The hook's cwd plus every `cd` / `pushd` target, each resolved
-    against the directory the previous `cd` left the shell in."""
-    dirs, cur = [str(cwd)], str(cwd)
+def _dir_at(command, cwd, pos):
+    """The directory the shell is in at `pos`: the hook's cwd, moved by
+    every `cd` / `pushd` that ends before `pos` (each resolved against the
+    one before it). Testing a token against every `cd` target instead would
+    deny `cd cases/B/audit && echo x > 10-note.log` because cases/A (the
+    cwd) has a sealed log of that name (PR #38 review)."""
+    cur = str(cwd)
     for m in CD.finditer(command):
+        if m.end() > pos:
+            break
         target = m.group("dir").strip("'\"")
-        if not target or target == "-":
-            continue
-        cur = str(_resolve(target, cur))
-        dirs.append(cur)
-    return dirs
+        if target and target != "-":
+            cur = str(_resolve(target, cur))
+    return cur
 
 
 def _candidates(command, cwd):
-    """(token, start, base_dir) for every path-looking token, against
-    every directory the command may run it from."""
-    bases = _base_dirs(command, cwd)
-    for m in CANDIDATE.finditer(command):
-        for base in bases:
-            yield m.group("path"), m.start("path"), base
-    for m in BARE.finditer(command):
-        for base in bases:
-            yield m.group("path"), m.start("path"), base
+    """(token, start, base_dir) for every path-looking token, each with
+    the directory in effect where it appears."""
+    for rx in (CANDIDATE, BARE):
+        for m in rx.finditer(command):
+            yield m.group("path"), m.start("path"), _dir_at(command, cwd, m.start("path"))
 
 
 def shell_write_reason(tool_name, command, cwd):
@@ -190,16 +189,18 @@ def shell_write_reason(tool_name, command, cwd):
     if tool_name not in BASH_TOOLS or not command:
         return None
     interp_write = bool(INTERPRETER.search(command) and INTERP_WRITE.search(command))
-    seen = set()
+    # Every occurrence is checked: a read of a sealed file earlier in the
+    # command must not hide a write to it later (PR #38 review). Only the
+    # seal lookup is cached.
+    sealed = {}
     for token, start, base in _candidates(command, cwd):
         path = _resolve(token, base)
-        if path in seen:
-            continue
-        seen.add(path)
         tm = TRACKED.match(str(path))
         if not tm or not path.is_file():
             continue
-        if not _sealed(tm.group("case"), tm.group("rel")):
+        if path not in sealed:
+            sealed[path] = _sealed(tm.group("case"), tm.group("rel"))
+        if not sealed[path]:
             continue
         how = _is_write(command, token, start)
         if not how and interp_write:

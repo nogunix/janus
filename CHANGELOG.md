@@ -14,8 +14,10 @@ gaps.
   `results/<name>.md` relative to its own cwd. The change surfaced as
   `chain.py verify` TAMPER and held the case until the human approved
   `seal --accept-change`. The hook now resolves path tokens, including
-  bare filenames, against its cwd and every `cd` / `pushd` target in the
-  command. It is still lexical and fail-open, and `verify` stays the
+  bare filenames, against the directory in effect where each token
+  appears: the cwd, moved by each preceding `cd` / `pushd`. Every
+  occurrence is checked, so an earlier read of a sealed file cannot hide
+  a later write to it. It is still lexical and fail-open, and `verify` stays the
   backstop.
 - **`pipeline.py usage --from-transcript` (#35).** Background
   `janus:<stage>` teammates on Claude Code return no usage figures, so
@@ -28,9 +30,11 @@ gaps.
     are left out, so a stage parked overnight on a human decision no
     longer reports 27 h of work.
 
-  Explicit flags override the transcript. `--replace` drops a run's
-  earlier rows, so a mistaken record can be corrected; rows otherwise add
-  up across relaunches.
+  The row also keeps the elapsed span as `started_at` / `ended_at`, and
+  peak concurrency reads that span rather than the compressed active
+  time. Explicit flags override the transcript. `--replace` swaps in a
+  complete new ledger, so a mistaken record can be corrected without
+  risking other runs' rows; rows otherwise add up across relaunches.
 - **`--ended-at` accepts milliseconds (#36).** Host timestamps such as
   `2026-12-12T09:29:15.549Z` and `+00:00` offsets are accepted and stored
   at second precision. Peak concurrency reads them the same way.
@@ -38,7 +42,8 @@ gaps.
   frontmatter `tool_calls` / `duration_s` are the stage's own estimate,
   and they were far off: 600 s written against 136 s measured, and 30 tool
   calls against 54. `metrics` now shows per-stage `measured` usage from
-  the ledger and keeps the frontmatter under `self_reported`.
+  the ledger, including synthesize and localize (which have no findings
+  file), and keeps the frontmatter under `self_reported`.
   self-improver and `findings-format.md` say effort is compared on
   `measured`.
 
