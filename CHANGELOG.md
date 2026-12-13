@@ -2,6 +2,51 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.2.0 — 2026-12-13
+
+**Fixes from the first measured `/janus` run (#34–#37).** A theme case run
+end to end with usage recording turned up one hook gap and three telemetry
+gaps.
+
+- **`evidence-shell.py` follows `cd` (#34).** A localize stage ran
+  `cd cases/<id>/results && python3 - <<EOF ... open('synthesis.md','w')`.
+  The hook matched the write but not the path, because it only knew
+  `results/<name>.md` relative to its own cwd. The change surfaced as
+  `chain.py verify` TAMPER and held the case until the human approved
+  `seal --accept-change`. The hook now resolves path tokens, including
+  bare filenames, against the directory in effect where each token
+  appears: the cwd, moved by each preceding `cd` / `pushd`. Every
+  occurrence is checked, so an earlier read of a sealed file cannot hide
+  a later write to it. It is still lexical and fail-open, and `verify` stays the
+  backstop.
+- **`pipeline.py usage --from-transcript` (#35).** Background
+  `janus:<stage>` teammates on Claude Code return no usage figures, so
+  every run in that case was "usage unrecorded". `--from-transcript
+  <subagents/agent-<id>.jsonl>` derives all seven fields and `ended_at`
+  from the subagent's own transcript:
+  - `total_tokens` is the last call's whole context.
+  - Class totals are summed once per API call.
+  - `duration_ms` is active time. Gaps over `--idle-gap-s` (default 300)
+    are left out, so a stage parked overnight on a human decision no
+    longer reports 27 h of work.
+
+  The row also keeps the elapsed span as `started_at` / `ended_at`, and
+  peak concurrency reads that span rather than the compressed active
+  time. Explicit flags override the transcript. `--replace` swaps in a
+  complete new ledger, so a mistaken record can be corrected without
+  risking other runs' rows; rows otherwise add up across relaunches.
+- **`--ended-at` accepts milliseconds (#36).** Host timestamps such as
+  `2026-12-12T09:29:15.549Z` and `+00:00` offsets are accepted and stored
+  at second precision. Peak concurrency reads them the same way.
+- **`metrics` separates measured from self-reported (#37).** Stage
+  frontmatter `tool_calls` / `duration_s` are the stage's own estimate,
+  and they were far off: 600 s written against 136 s measured, and 30 tool
+  calls against 54. `metrics` now shows per-stage `measured` usage from
+  the ledger, including synthesize and localize (which have no findings
+  file), and keeps the frontmatter under `self_reported`.
+  self-improver and `findings-format.md` say effort is compared on
+  `measured`.
+
 ## 1.1.0 — 2026-12-11
 
 **Follow-ups from a harness audit (#29–#32).** A harness audit run against

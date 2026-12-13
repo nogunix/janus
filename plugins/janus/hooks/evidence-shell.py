@@ -21,7 +21,10 @@ fine.
 
 Detection is lexical (the command text), so it is a backstop, not a
 proof: a script file that writes a sealed path it builds at runtime is
-not seen. `chain.py verify` still catches that afterwards.
+not seen. `chain.py verify` still catches that afterwards. Each token is
+resolved against the directory the shell is in at that point -- the
+hook's cwd, moved by every `cd` / `pushd` that precedes the token -- so `cd cases/<id>/results && python3 ... open('synthesis.md',
+'w')` -- a bare filename relative to the `cd` -- is caught too (#34).
 
 Fail-open by design (same rationale as evidence-chain.py): any error
 exits 0 silently.
@@ -45,6 +48,14 @@ TRACKED = re.compile(
 CANDIDATE = re.compile(
     r"""(?P<path>(?:[^\s'"`;|&<>()=]*/)?"""
     r"""(?:case\.yaml|verdict\.md|(?:findings|results)/[^\s'"`;|&<>()/]+\.md|audit/[^\s'"`;|&<>()/]+))"""
+)
+# A bare filename (no directory part), resolved against the cwd and any
+# `cd` target -- the shape a script run from inside results/ uses.
+BARE = re.compile(
+    r"""(?<![\w./~-])(?P<path>\w[\w.-]*\.(?:md|yaml|log|tsv|jsonl|json|txt))(?![\w/])"""
+)
+CD = re.compile(
+    r"""(?:^|&&|\|\||;|\n)\s*(?:cd|pushd)\s+(?P<dir>'[^']*'|"[^"]*"|[^\s;&|]+)"""
 )
 SEGMENT_SPLIT = re.compile(r"\|\||&&|[;|&\n]")
 PREFIX_CMDS = {"sudo", "env", "command", "nohup", "time", "xargs"}
@@ -149,20 +160,49 @@ def _is_write(command, token, start):
     return None
 
 
+def _dir_at(command, cwd, pos):
+    """The directory the shell is in at `pos`: the hook's cwd, moved by
+    every `cd` / `pushd` that ends before `pos` (each resolved against the
+    one before it). Testing a token against every `cd` target instead would
+    deny `cd cases/B/audit && echo x > 10-note.log` because cases/A (the
+    cwd) has a sealed log of that name (PR #38 review)."""
+    cur = str(cwd)
+    for m in CD.finditer(command):
+        if m.end() > pos:
+            break
+        target = m.group("dir").strip("'\"")
+        if target and target != "-":
+            cur = str(_resolve(target, cur))
+    return cur
+
+
+def _candidates(command, cwd):
+    """(token, start, base_dir) for every path-looking token, each with
+    the directory in effect where it appears."""
+    for rx in (CANDIDATE, BARE):
+        for m in rx.finditer(command):
+            yield m.group("path"), m.start("path"), _dir_at(command, cwd, m.start("path"))
+
+
 def shell_write_reason(tool_name, command, cwd):
     """The deny reason if `command` writes a sealed evidence file, else None."""
     if tool_name not in BASH_TOOLS or not command:
         return None
     interp_write = bool(INTERPRETER.search(command) and INTERP_WRITE.search(command))
-    for m in CANDIDATE.finditer(command):
-        token = m.group("path")
-        path = _resolve(token, cwd)
+    # Every occurrence is checked: a read of a sealed file earlier in the
+    # command must not hide a write to it later (PR #38 review). Only the
+    # seal lookup is cached.
+    sealed = {}
+    for token, start, base in _candidates(command, cwd):
+        path = _resolve(token, base)
         tm = TRACKED.match(str(path))
         if not tm or not path.is_file():
             continue
-        if not _sealed(tm.group("case"), tm.group("rel")):
+        if path not in sealed:
+            sealed[path] = _sealed(tm.group("case"), tm.group("rel"))
+        if not sealed[path]:
             continue
-        how = _is_write(command, token, m.start("path"))
+        how = _is_write(command, token, start)
         if not how and interp_write:
             how = "a script that writes files"
         if not how:

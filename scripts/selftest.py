@@ -356,6 +356,28 @@ def test_evidence_shell_hook():
               "shell hook allows reading sealed files and running the case tools")
         check(not denied("sed -i 's/a/b/' results/synthesis-en.md", case, "Read"),
               "shell hook ignores non-shell tools")
+        # #34: a localize stage `cd`-ed into results/ and rewrote the sealed
+        # report by bare filename from a python heredoc; nothing matched.
+        check(denied(f"cd {case}/results && python3 - <<'EOF'\np='synthesis-en.md'\n"
+                     "s=open(p).read()\nopen(p,'w').write(s.replace('a','b'))\nEOF"),
+              "shell hook denies a python write to a bare filename after cd into results/")
+        check(denied(f"cd {rel} && sed -i 's/a/b/' findings/doc-search.md")
+              and denied(f"cd {rel}; cd results && sed -i 's/a/b/' synthesis-en.md")
+              and denied("sed -i 's/a/b/' synthesis-en.md", case / "results"),
+              "shell hook resolves tokens against chained cd targets and a cwd inside results/")
+        check(not denied(f"cd {case}/results && cat synthesis-en.md")
+              and not denied(f"cd {case}/results && wc -l synthesis-en.md > /tmp/n.txt")
+              and not denied(f"cd {case}/results && echo x > draft.md"),
+              "shell hook still allows reads and new files after a cd")
+        # PR #38 review: a read earlier in the command must not hide a later write,
+        # and a token resolves against the directory in effect where it appears.
+        check(denied(f"cat {rel}/results/synthesis-en.md; echo y > {rel}/results/synthesis-en.md"),
+              "shell hook checks every occurrence: a read does not mask a later redirect")
+        other = root / "cases" / "2026-01-02-other"
+        (other / "audit").mkdir(parents=True)
+        check(not denied(f"cd {other}/audit && echo x > 10-note.md", case / "audit")
+              and denied(f"echo x > 10-note.md; cd {other}/audit", case / "audit"),
+              "shell hook resolves a bare name against the cd in effect at that point, not every cd")
 
         # seal CLI: a changed sealed file is refused without a reason.
         (case / "audit" / "10-note.md").write_text("n\nappended by shell\n")
@@ -2422,6 +2444,69 @@ def test_pipeline():
         check(rc == 0 and pl.read_usage(case)[-1].get("ended_at", "").endswith("Z")
               and rc2 == 1 and "--ended-at takes" in out2,
               "pipeline usage: --ended-at now stamps the end time; a malformed one is refused")
+        # #36: host timestamps carry milliseconds
+        rc, out = run("usage", case, "doc-search", "--tool-uses", "1",
+                      "--ended-at", "2026-12-12T09:29:15.549Z")
+        check(rc == 0 and pl.read_usage(case)[-1]["ended_at"] == "2026-12-12T09:29:15Z"
+              and pl.parse_utc("2026-12-12T09:29:15+00:00") == "2026-12-12T09:29:15Z"
+              and pl.parse_utc("2026-13-40T00:00:00Z") is None,
+              "pipeline usage: --ended-at accepts fractional seconds, stored at second precision")
+        # #35: figures from a subagent transcript, idle gaps left out
+        tr = Path(td) / "agent-x.jsonl"
+        recs = [
+            {"type": "user", "timestamp": "2026-12-12T09:00:00.000Z"},
+            {"type": "assistant", "timestamp": "2026-12-12T09:00:10.000Z",
+             "message": {"id": "m1", "usage": {"input_tokens": 2, "cache_read_input_tokens": 100,
+                                                "cache_creation_input_tokens": 50, "output_tokens": 10},
+                         "content": [{"type": "tool_use"}, {"type": "tool_use"}]}},
+            {"type": "assistant", "timestamp": "2026-12-12T09:00:11.000Z",
+             "message": {"id": "m1", "usage": {"input_tokens": 2, "cache_read_input_tokens": 100,
+                                                "cache_creation_input_tokens": 50, "output_tokens": 10},
+                         "content": [{"type": "text"}]}},
+            {"type": "user", "timestamp": "2026-12-12T09:00:40.000Z"},
+            # parked on the lead overnight, then one more call
+            {"type": "assistant", "timestamp": "2026-12-13T09:00:00.000Z",
+             "message": {"id": "m2", "usage": {"input_tokens": 3, "cache_read_input_tokens": 200,
+                                                "cache_creation_input_tokens": 5, "output_tokens": 20},
+                         "content": [{"type": "tool_use"}]}},
+            {"type": "user", "timestamp": "2026-12-13T09:00:20.500Z"},
+        ]
+        tr.write_text("".join(json.dumps(r) + "\n" for r in recs) + "not json\n")
+        u = pl.transcript_usage(tr)
+        check(u == {"total_tokens": 228, "input_tokens": 5, "output_tokens": 30,
+                    "cache_read_tokens": 300, "cache_write_tokens": 55, "tool_uses": 3,
+                    "duration_ms": 60500, "started_at": "2026-12-12T09:00:00Z",
+                    "ended_at": "2026-12-13T09:00:20Z"},
+              "pipeline usage: transcript figures dedupe per call, last-call total, idle gaps excluded")
+        check(pl.transcript_usage(tr, idle_gap_s=10**6)["duration_ms"] > 86_400_000,
+              "pipeline usage: --idle-gap-s widens what counts as active time")
+        rc, out = run("usage", case, "doc-search", "--from-transcript", str(tr),
+                      "--tool-uses", "7", "--replace")
+        rows = [r for r in pl.read_usage(case) if r["run"] == "doc-search"]
+        check(rc == 0 and len(rows) == 1 and rows[0]["tool_uses"] == 7
+              and rows[0]["total_tokens"] == 228 and rows[0]["source"] == "transcript"
+              and rows[0]["ended_at"] == "2026-12-13T09:00:20Z" and "replaced" in out,
+              "pipeline usage: --from-transcript records, flags win, --replace drops earlier rows")
+        check(rows[0]["started_at"] == "2026-12-12T09:00:00Z"
+              and not (case / (pl.USAGE + ".tmp")).exists()
+              and any(r["run"] == "synthesis" for r in pl.read_usage(case)),
+              "pipeline usage: --replace swaps in a complete ledger and keeps other runs; started_at kept")
+        # PR #38 review: an idle-gapped run's elapsed span, not its active time, sets overlap
+        check(pl.peak_concurrency([
+            {"started_at": "2026-12-12T00:00:00Z", "ended_at": "2026-12-13T00:00:20Z", "duration_ms": 60000},
+            {"ended_at": "2026-12-12T00:00:20Z", "duration_ms": 10000}]) == 2,
+              "pipeline metrics: peak concurrency uses started_at when a row has it")
+        rc, out = run("usage", case, "doc-search", "--from-transcript", str(Path(td) / "nope.jsonl"))
+        check(rc == 1 and "no such file" in out, "pipeline usage: a missing transcript is refused")
+        # #37: measured usage apart from the stage's self-report
+        stg = pl.case_metrics(case)["stages"]["doc-search"]
+        check(stg.get("measured", {}).get("tool_uses") == 7
+              and stg.get("self_reported") == {"tool_calls": "1", "duration_s": "1"}
+              and "tool_calls" not in stg,
+              "pipeline metrics: measured usage per stage, frontmatter kept apart as self_reported")
+        syn = pl.case_metrics(case)["stages"].get("synthesis", {})
+        check(syn.get("stage") == "synthesize" and syn.get("measured", {}).get("total_tokens") == 40000,
+              "pipeline metrics: report stages with no findings file still get measured usage")
         art = pl.render_brief(case, {"mode": "artifact"},
                               {"stage": "synthesize", "output": "results/synthesis.md", "depth": 1})
         check(str(pl.REFERENCES / "report-template-artifact.md") in art

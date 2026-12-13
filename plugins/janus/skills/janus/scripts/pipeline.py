@@ -45,16 +45,23 @@ freeze   refuses while an active stage has no findings file (unless named
          with --failed, which records an audit note instead), then runs
          `findings.py lint`, `chain.py verify`, saves `anchors.py` output
          to audit/anchor-map.tsv, and runs `chain.py seal` and `lock`.
-usage    appends the token usage the host reported for one subagent run
-         to audit/usage/runs.jsonl (telemetry for issue #30's measurements;
-         unsealed, outside the lock). No figures = a notice, nothing
-         recorded. `status` totals it and lists runs with no record.
+usage    appends the token usage of one subagent run to
+         audit/usage/runs.jsonl (telemetry for issue #30's measurements;
+         unsealed, outside the lock). Figures come from flags (what the
+         host reported) or from `--from-transcript`, the subagent's own
+         JSONL transcript, which Claude Code keeps even when a teammate's
+         completion message carries no usage (#35); flags win over the
+         transcript. `--replace` drops the run's earlier rows first. No
+         figures = a notice, nothing recorded. `status` totals it and
+         lists runs with no record.
 metrics  reads one case or every case under a directory and prints the
          figures issue #30 asks for: investigation runs vs max_stage_runs,
          deepest hop vs max_depth and which limits were reached (never why
          the loop stopped: that is the lead's unrecorded judgment),
-         crash-analyze rounds used, per-stage model/tool_calls/duration_s,
-         usage totals, and peak concurrency from the usage rows that carry
+         crash-analyze rounds used, per-stage model/status plus measured
+         usage (tool_uses/duration_ms/total_tokens from the usage ledger)
+         with the frontmatter's tool_calls/duration_s kept apart as
+         `self_reported` (#37), usage totals, and peak concurrency from the usage rows that carry
          `ended_at` and `duration_ms` (unknown otherwise). Read-only.
 handoff  checks review-queue/{DONE,NEEDS_HUMAN}_<id>.md exists; for `done`
          also requires `gates.py` to exit 0 and `sendback.py status` not to
@@ -112,9 +119,15 @@ ANCHOR_MAP = "audit/anchor-map.tsv"
 USAGE = "audit/usage/runs.jsonl"
 # Token fields a host may report for a subagent run (issue #32). Claude Code
 # reports total_tokens / tool_uses / duration_ms with an Agent result; a host
-# that also splits billing classes fills the four class fields.
+# that also splits billing classes fills the four class fields. A background
+# teammate's completion message carries none of them, so `--from-transcript`
+# derives all seven from the subagent's JSONL transcript (#35).
 USAGE_FIELDS = ("total_tokens", "input_tokens", "output_tokens",
                 "cache_read_tokens", "cache_write_tokens", "tool_uses", "duration_ms")
+# A gap longer than this between two transcript records is idle time (a stage
+# waiting on the lead or a human), not work: it is left out of duration_ms.
+IDLE_GAP_S = 300
+UTC_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|\+00:00)$")
 META_RE = re.compile(r"^<!-- pipeline: (\{.*\}) -->$")
 STAGE_ROW_RE = re.compile(r"^\| \*\*([a-z-]+)\*\* \|")
 CONTRACT_RE = re.compile(r"```\n(Stage contract:\n.*?)```", re.S)
@@ -686,13 +699,104 @@ def usage_totals(case_dir):
     return {"runs": by_run, "total": total, "recorded": sorted(recorded), "unrecorded": unrecorded}
 
 
+def parse_utc(text):
+    """`...THH:MM:SS[.fff](Z|+00:00)` -> second-precision `...THH:MM:SSZ`, or
+    None. Host timestamps carry milliseconds (#36); the ledger stores seconds."""
+    m = UTC_RE.match(text.strip()) if isinstance(text, str) else None
+    if not m:
+        return None
+    try:
+        datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return None
+    return m.group(1) + "Z"
+
+
+def _epoch(stamp):
+    return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
+def transcript_usage(path, idle_gap_s=IDLE_GAP_S):
+    """The seven USAGE_FIELDS plus ended_at, from a subagent JSONL transcript.
+
+    - per-call usage is keyed by message.id (one API call can span several
+      records), so class totals sum each call once;
+    - total_tokens is the last call's whole context (input + cache read +
+      cache write + output), the figure an Agent result reports;
+    - tool_uses counts tool_use blocks;
+    - duration_ms is active time: gaps over idle_gap_s are left out, so a
+      stage parked on the lead overnight does not report a day of work;
+    - started_at / ended_at are the first and last records' timestamps:
+      the elapsed span, which peak concurrency needs, kept apart from the
+      compressed active duration."""
+    calls, order, tools, stamps = {}, [], 0, []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            ts = rec.get("timestamp")
+            if isinstance(ts, str):
+                try:
+                    stamps.append(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp())
+                except ValueError:
+                    pass
+            msg = rec.get("message")
+            if rec.get("type") != "assistant" or not isinstance(msg, dict):
+                continue
+            usage = msg.get("usage")
+            if isinstance(usage, dict):
+                key = msg.get("id") or f"_{len(order)}"
+                if key not in calls:
+                    order.append(key)
+                calls[key] = usage
+            for block in msg.get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "tool_use":
+                    tools += 1
+    if not calls:
+        return {}
+
+    def total(field):
+        return sum(int(calls[k].get(field) or 0) for k in order)
+
+    last = calls[order[-1]]
+    out = {
+        "total_tokens": sum(int(last.get(f) or 0) for f in (
+            "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")),
+        "input_tokens": total("input_tokens"),
+        "output_tokens": total("output_tokens"),
+        "cache_read_tokens": total("cache_read_input_tokens"),
+        "cache_write_tokens": total("cache_creation_input_tokens"),
+        "tool_uses": tools,
+    }
+    if stamps:
+        stamps.sort()
+        active = sum(b - a for a, b in zip(stamps, stamps[1:]) if b - a <= idle_gap_s)
+        out["duration_ms"] = int(round(active * 1000))
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        out["started_at"] = datetime.fromtimestamp(stamps[0], timezone.utc).strftime(fmt)
+        out["ended_at"] = datetime.fromtimestamp(stamps[-1], timezone.utc).strftime(fmt)
+    return out
+
+
 def cmd_usage(args):
     """Append one subagent run's usage to audit/usage/runs.jsonl.
 
-    Fails open: with no figures (the host reported none) it prints a notice
-    and records nothing."""
+    Fails open: with no figures (the host reported none and no transcript
+    was given, or the transcript held no usage) it prints a notice and
+    records nothing."""
     case_dir = Path(args.case_dir)
-    figures = {f: getattr(args, f) for f in USAGE_FIELDS if getattr(args, f) is not None}
+    derived = {}
+    if args.from_transcript:
+        tpath = Path(args.from_transcript).expanduser()
+        if not tpath.is_file():
+            raise PipelineError(f"--from-transcript: no such file: {tpath}")
+        derived = transcript_usage(tpath, args.idle_gap_s)
+    figures = {f: derived[f] for f in USAGE_FIELDS if f in derived}
+    figures.update({f: getattr(args, f) for f in USAGE_FIELDS if getattr(args, f) is not None})
     if not figures:
         print(f"notice: no usage figures given for {args.run} — nothing recorded "
               "(the host reported none); status lists it as unrecorded")
@@ -704,19 +808,45 @@ def cmd_usage(args):
             f"stem ({', '.join(sorted(known)) or 'none briefed yet'})")
     row = {"run": args.run, "stage": known[args.run], "at": _now(), **figures}
     if args.ended_at:
-        ended = _now() if args.ended_at == "now" else args.ended_at
-        try:
-            datetime.strptime(ended, "%Y-%m-%dT%H:%M:%SZ")
-        except ValueError:
-            raise PipelineError("--ended-at takes `now` or a UTC time like 2026-12-11T09:30:00Z")
+        ended = _now() if args.ended_at == "now" else parse_utc(args.ended_at)
+        if not ended:
+            raise PipelineError("--ended-at takes `now` or a UTC time like 2026-12-11T09:30:00Z "
+                                "(fractional seconds and +00:00 are accepted)")
         row["ended_at"] = ended
+    elif derived.get("ended_at"):
+        row["ended_at"] = derived["ended_at"]
+    if derived.get("started_at") and row.get("ended_at") == derived.get("ended_at"):
+        row["started_at"] = derived["started_at"]
+    if args.from_transcript:
+        row["source"] = "transcript"
     if args.host:
         row["host"] = args.host
     path = case_dir / USAGE
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-    print(f"recorded usage for {args.run}: "
+    line_out = json.dumps(row, ensure_ascii=False) + "\n"
+    replaced = 0
+    if args.replace and path.is_file():
+        keep = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                old = json.loads(line)
+            except json.JSONDecodeError:
+                keep.append(line)
+                continue
+            if isinstance(old, dict) and old.get("run") == args.run:
+                replaced += 1
+            else:
+                keep.append(line)
+        # Write the whole new ledger beside the old one and swap it in, so a
+        # failed write never truncates other runs' rows (PR #38 review).
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("".join(k + "\n" for k in keep) + line_out, encoding="utf-8")
+        tmp.replace(path)
+    else:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line_out)
+    note = f" (replaced {replaced} earlier row(s))" if replaced else ""
+    print(f"recorded usage for {args.run}{note}: "
           + ", ".join(f"{k}={v}" for k, v in figures.items()))
     return 0
 
@@ -727,20 +857,22 @@ ROUND_RE = re.compile(r"^### Round (\d+)\b", re.M)
 
 
 def peak_concurrency(rows):
-    """Most runs whose [ended_at - duration_ms, ended_at] intervals overlap;
-    None when no usage row carries both. `at` (when `usage` ran) is never a
+    """Most runs whose [start, ended_at] intervals overlap; None when no
+    usage row carries an end and a start. The start is `started_at` when the
+    row has it (a transcript-derived row, whose duration_ms is active time
+    with idle gaps removed and so cannot be subtracted from the end), else
+    ended_at - duration_ms. `at` (when `usage` ran) is never a
     stand-in for the end time: runs recorded together later would look
     concurrent."""
     events = []
     for row in rows:
-        at, ms = row.get("ended_at"), row.get("duration_ms")
-        if not isinstance(at, str) or not isinstance(ms, int):
+        at, ms = parse_utc(row.get("ended_at")), row.get("duration_ms")
+        st = parse_utc(row.get("started_at"))
+        if not at or not (st or isinstance(ms, int)):
             continue
-        try:
-            end = datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").timestamp()
-        except ValueError:
-            continue
-        events += [(end - ms / 1000, 1), (end, -1)]
+        end = _epoch(at)
+        start = _epoch(st) if st else end - ms / 1000
+        events += [(start, 1), (end, -1)]
     if not events:
         return None
     peak = cur = 0
@@ -752,17 +884,38 @@ def peak_concurrency(rows):
 
 def case_metrics(case_dir):
     """One case's measurements for issue #30: loop budget use, crash-analyze
-    rounds, per-stage model / tool_calls / duration, usage, concurrency."""
+    rounds, per-stage model / status / measured usage, usage, concurrency.
+
+    A stage's frontmatter tool_calls / duration_s are written by the stage
+    itself and were found far off the transcript (#37: 600 s claimed, 136 s
+    measured), so they sit under `self_reported`; `measured` comes from the
+    usage ledger and is what effort comparisons read."""
     case_dir = Path(case_dir)
     case = load_case(case_dir)
     b = budget(case)
     inv = investigation_runs(case_dir)
     fnd = _load("findings")
+    by_run = usage_totals(case_dir)["runs"]
     stages = {}
     for path in sorted((case_dir / "findings").glob("*.md")):
         meta = fnd.parse(path)[0]
-        stages[path.stem] = {k: meta.get(k) for k in ("model", "status", "tool_calls", "duration_s")
-                             if meta.get(k) not in (None, "")}
+        entry = {k: meta.get(k) for k in ("model", "status") if meta.get(k) not in (None, "")}
+        measured = {f: by_run[path.stem][f] for f in ("tool_uses", "duration_ms", "total_tokens")
+                    if f in by_run.get(path.stem, {})}
+        if measured:
+            entry["measured"] = measured
+        reported = {k: meta.get(k) for k in ("tool_calls", "duration_s") if meta.get(k) not in (None, "")}
+        if reported:
+            entry["self_reported"] = reported
+        stages[path.stem] = entry
+    # Report stages (synthesize, localize) write under results/, so they have
+    # no findings file; their recorded usage still belongs per stage.
+    for run, agg in by_run.items():
+        if run in stages:
+            continue
+        measured = {f: agg[f] for f in ("tool_uses", "duration_ms", "total_tokens") if f in agg}
+        if measured:
+            stages[run] = {"stage": agg.get("stage"), "measured": measured}
     ca = case_dir / "findings" / "crash-analyze.md"
     rounds = None
     if ca.is_file():
@@ -1087,6 +1240,15 @@ def parser():
     u.add_argument("run", help="the brief's output stem, e.g. doc-search or source-trace-github-supplement")
     for f in USAGE_FIELDS:
         u.add_argument("--" + f.replace("_", "-"), dest=f, type=int, metavar="N")
+    u.add_argument("--from-transcript", metavar="JSONL",
+                   help="derive the figures from the subagent's transcript "
+                        "(Claude Code: ~/.claude/projects/<project>/<session>/subagents/agent-<id>.jsonl); "
+                        "explicit flags override what it derives")
+    u.add_argument("--idle-gap-s", type=int, default=IDLE_GAP_S, metavar="S",
+                   help=f"with --from-transcript: gaps longer than S seconds are idle, "
+                        f"not counted in duration_ms (default {IDLE_GAP_S})")
+    u.add_argument("--replace", action="store_true",
+                   help="drop this run's earlier rows first (rows normally add up, for relaunches)")
     u.add_argument("--ended-at", metavar="now|ISO",
                    help="when the run ended (UTC); `now` when recording as it returns. "
                         "Peak concurrency uses only this, never the recording time")
