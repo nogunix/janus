@@ -64,7 +64,10 @@ sentences otherwise; they rank better than bare keywords.
   solutions, so a mimcp-only search there is a corpus gap, not a negative.
 - **No document fetch tool.** Open documentation with rh-docs
   `redhat_docs_fetch`, and confirm CVE / errata with the exact-ID
-  rh-security-mcp tools (`references/playbook-rh-security.md`).
+  rh-security-mcp tools (`references/playbook-rh-security.md`). Without
+  rh-security-mcp, confirm an advisory with rh-api-mcp `rh_get_errata`;
+  it takes advisory IDs only, so confirm a CVE through the RHSA that
+  fixes it.
 - The corpus is the portal's offline snapshot, refreshed with the portal
   image, so it has the same cutoff as okp-mcp.
 
@@ -87,7 +90,7 @@ sentences otherwise; they rank better than bare keywords.
 A `chunk` is a search passage, not an opened document: a finding that
 rests on it is **REASONED**. It becomes VERIFIED only after
 `redhat_docs_fetch` (documentation) or an exact-ID rh-security-mcp call
-(CVE / errata) backs it.
+or `rh_get_errata` (CVE / errata) backs it.
 
 ## Failure patterns (symptom → wrong move → correct move)
 

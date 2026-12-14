@@ -2,6 +2,13 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.3.1 — 2026-12-14
+
+- **`playbook-mimcp.md`: confirm through `rh_get_errata` when
+  rh-security-mcp is absent.** It takes advisory IDs only, so a CVE is
+  confirmed through the RHSA that fixes it; that call also makes a
+  mimcp-sourced CVE / errata finding VERIFIED.
+
 ## 1.3.0 — 2026-12-14
 
 **mimcp and rhkcs as Red Hat knowledge sources.** Red Hat is replacing
