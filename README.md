@@ -214,7 +214,7 @@ The pipeline has eleven composable stages connected by a universal
 | Stage | Role | Tools | Safety | Model |
 |---|---|---|---|---|
 | doc-search | Red Hat docs / CVE / KB (+ ARO/Azure, ROSA/AWS layers) | okp-mcp or mimcp, rhkcs, rh-docs, rh-security-mcp, rh-api-mcp, mslearn, aws-*, slack | Static | sonnet |
-| source-trace | Version-specific shipped source | casket-mcp (optional) | Static | sonnet |
+| source-trace | Version-specific shipped source | casket-mcp (optional), github (fix diffs) | Static | sonnet |
 | github-trace | Upstream PR / issue / commit (conditional) | github (read-only) | Static | sonnet |
 | jira-trace | Jira tickets (conditional) | atlassian (read-only) | Static | sonnet |
 | lore-trace | Upstream kernel patches, `Fixes:`, -stable, LKML (conditional) | kernel-lore (read-only) | Static | sonnet |
@@ -225,7 +225,7 @@ The pipeline has eleven composable stages connected by a universal
 | synthesize | All findings → English report | read only | Static | inherit |
 | localize | English report → Japanese | read only | Static | sonnet |
 | self-improver *(periodic)* | Metrics + improvement proposals | read only | Advisory | inherit |
-| upstream-adviser *(periodic)* | Upstream contribution drafts | okp/mimcp, rhkcs, rh-security, github, kernel-lore (read-only) | Advisory | inherit |
+| upstream-adviser *(periodic)* | Upstream contribution drafts | okp/mimcp, rhkcs, rh-security, rh-api, github, kernel-lore (read-only) | Advisory | inherit |
 
 `inherit` runs on the session's model (Opus under an Opus lead, Sonnet in
 Sonnet-only environments). SKILL.md's roster is the source of truth;
@@ -274,19 +274,22 @@ dependencies** below for setup commands).
 
 | Server | Used by | Required? |
 |--------|---------|-----------|
-| [okp-mcp](https://github.com/rhel-lightspeed/okp-mcp) | doc-search (CVE / errata / KB) | Recommended (or mimcp) |
-| `mimcp` (built into the Offline Knowledge Portal 1.3+) | doc-search (CVE / errata / docs, offline; no KCS) | Alternative to okp-mcp |
+| [okp-mcp](https://github.com/rhel-lightspeed/okp-mcp) | doc-search, upstream-adviser (CVE / errata / KB) | Recommended (or mimcp) |
+| `mimcp` (built into the Offline Knowledge Portal 1.3+) | doc-search, upstream-adviser (CVE / errata / docs, offline; no KCS) | Alternative to okp-mcp |
 | [rhkcs-mcp](https://github.com/cldmnky/mcp-servers) (`rhkcs`) | doc-search, upstream-adviser (live KCS solutions) | Optional; recommended with mimcp |
 | [MCP server for Red Hat Documentation](https://docs.redhat.com/en/documentation/mcp_server_for_red_hat_documentation/current) (`rh-docs`) | doc-search (live docs.redhat.com) | Recommended |
-| [MCP server for Red Hat security content](https://docs.redhat.com/en/documentation/mcp_server_for_red_hat_security_content/1.0) (`rh-security-mcp`) | doc-search (live CVE / errata) | Recommended |
+| [MCP server for Red Hat security content](https://docs.redhat.com/en/documentation/mcp_server_for_red_hat_security_content/1.0) (`rh-security-mcp`) | doc-search, upstream-adviser (live CVE / errata) | Recommended |
+| `rh-api-mcp` | doc-search, upstream-adviser (errata by advisory ID, `rh_get_errata`) | Optional; fallback when rh-security-mcp is absent |
 | [casket-mcp](https://github.com/nogunix/ocp-source-collector/blob/main/mcp/README.md) | source-trace (versioned source) | Optional |
 | [drgn-mcp](https://github.com/walac/drgn-mcp) | crash-analyze (vmcore) | For crash cases |
-| [GitHub MCP](https://github.com/github/github-mcp-server) | github-trace, upstream-adviser | Optional |
+| [GitHub MCP](https://github.com/github/github-mcp-server) | github-trace, upstream-adviser, source-trace (fix diffs) | Optional |
 | [Atlassian Rovo MCP](https://support.atlassian.com/atlassian-rovo-mcp-server/) | jira-trace | Optional |
 | [kernel-lore-mcp](https://github.com/nogunix/kernel-lore-mcp) | lore-trace, upstream-adviser | Optional |
 | [openshift-mcp-server](https://github.com/openshift/openshift-mcp-server) | cluster-diag (live read-only) | For live-cluster cases |
 | [mslearn](https://github.com/MicrosoftDocs/mcp) | doc-search (ARO/Azure layer) | For ARO cases |
-| [aws-knowledge](https://knowledge-mcp.global.api.aws) | doc-search (ROSA/AWS layer) | For ROSA cases |
+| [aws-knowledge](https://knowledge-mcp.global.api.aws) / [aws-docs](https://github.com/awslabs/mcp) | doc-search (ROSA/AWS layer) | For ROSA cases |
+| [aws-support](https://github.com/awslabs/mcp) (read-only `describe_*`) | doc-search (ROSA/AWS layer) | Optional |
+| [aws-mcp](https://github.com/aws/agent-toolkit-for-aws) (Agent Toolkit for AWS, docs tools only) | doc-search (ROSA/AWS layer) | Optional |
 | [terraform-mcp-server](https://github.com/hashicorp/terraform-mcp-server) | iac-author | For lab IaC |
 | [opentofu-mcp-server](https://github.com/opentofu/opentofu-mcp-server) | iac-author (alternative or addition to terraform) | For lab IaC |
 | [ansible-dev-tools](https://github.com/ansible/ansible-dev-tools) | iac-author | For lab IaC |
@@ -577,6 +580,18 @@ claude mcp add --scope user --transport http rh-security-mcp https://security-mc
 
 `rh-security-mcp` is the name Red Hat's setup page suggests, so no alias is
 needed.
+
+### rh-api-mcp — errata lookup by advisory ID (fallback)
+A Red Hat Customer Portal API server. JANUS grants it one tool,
+`rh_get_errata`: given an advisory ID (`RHSA-2024:4312`) it returns the
+live, authoritative advisory — severity, affected products and NVRs, CVE
+list, Bugzilla links. It has no search, so it confirms an ID that okp-mcp
+or mimcp surfaced rather than discovering one. doc-search and
+upstream-adviser use it only when rh-security-mcp is not connected, which
+makes it the live-errata path for hosts where Red Hat SSO cannot complete
+(see the Antigravity notes). Kernel advisories return very large payloads.
+No public server is referenced here; register yours under the name
+`rh-api-mcp` so the grant matches.
 
 ### mimcp — the Offline Knowledge Portal's built-in MCP server
 RHOKP 1.3 and later serve an MCP server, `mimcp`, at `/mcp` on the portal's
