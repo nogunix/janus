@@ -150,6 +150,8 @@ PLATFORMS = {
 STAGE_PLAYBOOKS = {
     "doc-search": (
         ("playbook-okp.md", "okp-mcp"),
+        ("playbook-mimcp.md", "mimcp"),
+        ("playbook-rhkcs.md", "rhkcs"),
         ("playbook-rh-security.md", "rh-security-mcp / rh-api-mcp / rh-docs"),
     ),
     "source-trace": (("playbook-casket.md", "casket-mcp"),),

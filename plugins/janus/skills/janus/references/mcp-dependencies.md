@@ -7,6 +7,23 @@ register one.
 
 `casket` (versioned source — optional; source-trace activates only when
 this server is registered, and its absence is normal), `okp-mcp` (Red Hat docs/CVE/errata/KB),
+`mimcp` (the MCP server built into the Offline Knowledge Portal 1.3 and
+later — the same offline corpus as okp-mcp through one hybrid `search`
+tool, with no KCS solutions and no fetch tool; Red Hat is replacing
+okp-mcp with it. Served at `/mcp` on the portal's web port:
+`claude mcp add --scope user --transport http mimcp
+http://<okp-host>:<port>/mcp`. Optional: doc-search uses okp-mcp when
+both are connected and mimcp otherwise; `playbook-mimcp.md`),
+`rhkcs` (`rhkcs-mcp` from
+[cldmnky/mcp-servers](https://github.com/cldmnky/mcp-servers) — a
+community server that searches the Customer Portal's KCS solutions and
+articles live via `search_kcs` / `get_kcs`, so it sees solutions newer
+than the offline snapshot and fills the KCS gap when only mimcp is
+connected. Needs the user's Red Hat API offline token in
+`RH_API_OFFLINE_TOKEN`; run it on stdio, or `rhkcs-mcp -http <addr>` and
+`claude mcp add --scope user --transport http rhkcs http://<addr>/mcp`.
+Its HTTP mode has no client authentication — bind it to localhost or a
+trusted network. Optional; `playbook-rhkcs.md`),
 `rh-api-mcp` (live Red Hat Customer Portal API — authoritative errata
 lookup by advisory ID via `rh_get_errata`, complementing okp-mcp's offline
 corpus; when `rh-security-mcp` is connected it takes over advisory lookup
@@ -134,7 +151,7 @@ server under the name used above, and when a name contains a dot or a
 colon it is an underscore in the tool name
 (`plugin:aws-core:aws-mcp` → `mcp__plugin_aws-core_aws-mcp__…`).
 
-doc-search's optional layers (the cloud layers and rh-docs) and cluster-diag's
+doc-search's optional layers (the cloud layers, rh-docs and rhkcs) and cluster-diag's
 OpenShift server are the exception: each is granted
 twice, under JANUS's short name **and** under the name the upstream
 project's own install snippet produces, because those snippets are what
@@ -149,6 +166,7 @@ keeps the two spellings in sync.
 | AWS Support | `aws-support` | `awslabs.aws-support-mcp-server` |
 | Agent Toolkit for AWS | `aws-mcp` | `plugin:aws-core:aws-mcp` |
 | Red Hat Documentation | `rh-docs` | `Red-Hat-documentation` |
+| Red Hat KCS (rhkcs-mcp) | `rhkcs` | `redhat-kcs` |
 | OpenShift MCP (cluster-diag) | `openshift-mcp` | `openshift-mcp-server` |
 
 For the OpenShift row the second name is the project's own, not its

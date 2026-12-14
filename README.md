@@ -274,7 +274,9 @@ dependencies** below for setup commands).
 
 | Server | Used by | Required? |
 |--------|---------|-----------|
-| [okp-mcp](https://github.com/rhel-lightspeed/okp-mcp) | doc-search (CVE / errata / KB) | Recommended |
+| [okp-mcp](https://github.com/rhel-lightspeed/okp-mcp) | doc-search (CVE / errata / KB) | Recommended (or mimcp) |
+| `mimcp` (built into the Offline Knowledge Portal 1.3+) | doc-search (CVE / errata / docs, offline; no KCS) | Alternative to okp-mcp |
+| [rhkcs-mcp](https://github.com/cldmnky/mcp-servers) (`rhkcs`) | doc-search, upstream-adviser (live KCS solutions) | Optional; recommended with mimcp |
 | [MCP server for Red Hat Documentation](https://docs.redhat.com/en/documentation/mcp_server_for_red_hat_documentation/current) (`rh-docs`) | doc-search (live docs.redhat.com) | Recommended |
 | [MCP server for Red Hat security content](https://docs.redhat.com/en/documentation/mcp_server_for_red_hat_security_content/1.0) (`rh-security-mcp`) | doc-search (live CVE / errata) | Recommended |
 | [casket-mcp](https://github.com/nogunix/ocp-source-collector/blob/main/mcp/README.md) | source-trace (versioned source) | Optional |
@@ -293,7 +295,7 @@ dependencies** below for setup commands).
 
 Register each server under the name used here — a subagent's tool list is a
 fixed enumeration, so a differently named server is invisible to the stage.
-doc-search's optional layers (cloud docs, rh-docs) and cluster-diag's OpenShift server accept a second name too;
+doc-search's optional layers (cloud docs, rh-docs, rhkcs) and cluster-diag's OpenShift server accept a second name too;
 see [Server names matter](#server-names-matter).
 
 ### Optional CLI tools
@@ -379,7 +381,7 @@ adding `.agents/plugins.json` (`{"entries": [{"path": "plugins"}]}`).
 2. **Reduce MCP approval prompts** — JANUS stages call `call_mcp_tool` dozens
    of times per case. Run `/permissions` in the Antigravity CLI, open **Allow**
    → **+ Add new matcher...**, and add read-only server matchers (e.g.
-   `mcp(okp-mcp/*)`, `mcp(rh-security-mcp/*)`, `mcp(rh-docs/*)`,
+   `mcp(okp-mcp/*)`, `mcp(mimcp/*)`, `mcp(rhkcs/*)`, `mcp(rh-security-mcp/*)`, `mcp(rh-docs/*)`,
    `mcp(rh-api-mcp/*)`, `mcp(casket/*)`, `mcp(github/*)`, `mcp(kernel-lore/*)`,
    `mcp(mslearn/*)`) or `mcp(*)`. For unattended runs within the workspace, you
    can also start with `agy --mode auto` (JANUS `PreToolUse` hooks remain active).
@@ -574,6 +576,45 @@ claude mcp add --scope user --transport http rh-security-mcp https://security-mc
 `rh-security-mcp` is the name Red Hat's setup page suggests, so no alias is
 needed.
 
+### mimcp — the Offline Knowledge Portal's built-in MCP server
+RHOKP 1.3 and later serve an MCP server, `mimcp`, at `/mcp` on the portal's
+web port (8080 in the container), so the portal container alone is enough —
+no separate bridge. Red Hat is replacing okp-mcp with it. It has one tool,
+`search` (hybrid keyword + semantic, optional product/version filter), over
+the same offline corpus: documentation, CVEs and errata, but **no KCS
+solutions** and no fetch tool. doc-search uses okp-mcp when both are
+connected and mimcp otherwise; pair it with rhkcs for solutions and rh-docs
+for opening documents. Do not put `?`, `*` or `~` in its queries: they reach
+Solr unescaped and the word they touch stops matching
+(`playbook-mimcp.md`).
+
+```bash
+# expose the portal's web port, e.g. add to the redhat-okp container above:
+#   - containerPort: 8080
+#     hostPort: 8085
+claude mcp add --scope user --transport http mimcp http://localhost:8085/mcp
+```
+
+### rhkcs — live KCS solutions (community server)
+`rhkcs-mcp` from [cldmnky/mcp-servers](https://github.com/cldmnky/mcp-servers)
+searches the Customer Portal's KCS solutions and articles live
+(`search_kcs`) and opens a solution (`get_kcs`). It sees solutions newer than
+the offline snapshot, and it is the KCS source when only mimcp is connected.
+It is a community project, not a Red Hat product. It needs your Red Hat API
+offline token (<https://access.redhat.com/management/api>) in
+`RH_API_OFFLINE_TOKEN`.
+
+```bash
+# stdio
+claude mcp add --scope user -e RH_API_OFFLINE_TOKEN=<token> rhkcs -- rhkcs-mcp
+# or HTTP (no client auth — bind to localhost or a trusted network)
+rhkcs-mcp -http 127.0.0.1:8092 &
+claude mcp add --scope user --transport http rhkcs http://127.0.0.1:8092/mcp
+```
+
+The upstream README's `mcpServers` snippet names it `redhat-kcs`; doc-search
+and upstream-adviser grant both spellings.
+
 ### casket-mcp — versioned OpenShift / RHEL / CNV source code
 Used by source-trace to search and read the exact source behind a
 specific OCP release — component git trees, operator bundles, SRPMs, and
@@ -659,6 +700,7 @@ becomes an underscore in the tool name.
 | AWS Support | `aws-support` | `awslabs.aws-support-mcp-server` |
 | Agent Toolkit for AWS | `aws-mcp` | `plugin:aws-core:aws-mcp` |
 | Red Hat Documentation | `rh-docs` | `Red-Hat-documentation` |
+| Red Hat KCS (rhkcs-mcp) | `rhkcs` | `redhat-kcs` |
 | OpenShift MCP (cluster-diag) | `openshift-mcp` | `openshift-mcp-server` |
 
 For OpenShift the second name is the project's own: its README snippets

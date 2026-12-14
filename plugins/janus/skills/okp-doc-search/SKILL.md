@@ -32,7 +32,16 @@ For CVE / errata confirmation and live docs.redhat.com content
 (rh-security-mcp, rh-api-mcp, rh-docs), read
 `janus/references/playbook-rh-security.md` the same way.
 
-If neither file can be found, say so and work conservatively: cite every
+**Without okp-mcp**, the same offline portal is reachable through OKP's
+built-in `mimcp` server (`search` only — no KCS, no fetch), and KCS
+solutions through `rhkcs` (`search_kcs` / `get_kcs`, live). Read
+`janus/references/playbook-mimcp.md` and
+`janus/references/playbook-rhkcs.md` the same way before their first
+call; with rhkcs connected, also query it for symptoms and error strings
+even when okp-mcp is there, since it sees solutions newer than the
+snapshot.
+
+If none of these files can be found, say so and work conservatively: cite every
 claim with its URL, treat search snippets as unverified until the
 document is opened, and report a miss as "not found in okp-mcp", never
 as proof of absence.

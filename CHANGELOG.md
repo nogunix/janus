@@ -2,6 +2,34 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.3.0 — 2026-12-14
+
+**mimcp and rhkcs as Red Hat knowledge sources.** Red Hat is replacing
+okp-mcp with `mimcp`, the MCP server built into the Offline Knowledge
+Portal 1.3 (RSPEED-4043). mimcp searches the same offline corpus but
+returns no KCS solutions, so live KCS search comes from the community
+`rhkcs-mcp` server (cldmnky/mcp-servers). okp-mcp stays supported.
+
+- **doc-search and upstream-adviser** are granted `mcp__mimcp__search`
+  and `search_kcs` / `get_kcs` under both `rhkcs` and `redhat-kcs`.
+  doc-search uses okp-mcp when it is connected and mimcp otherwise. It
+  sends the KB/solutions angle to rhkcs, and asks rhkcs about symptoms
+  and error strings even with okp-mcp, since solutions newer than the
+  snapshot are only there. `get_kcs` counts as opening the document
+  (VERIFIED), and rhkcs is the live server a KCS negative needs.
+- **`playbook-mimcp.md`** (new). Strip `?`, `*` and `~` from queries:
+  mimcp passes them to Solr unescaped, so `What is firewalld?` returns 0
+  hits (observed on RHOKP `1-1796261232`). It also covers the missing
+  KCS and fetch tool, look-alike IDs, duplicate chunks, canonical CVE
+  URLs, and treating `online_source_url` anchors as unverified.
+- **`playbook-rhkcs.md`** (new). Covers translation duplicates under
+  one ID, unordered results, `get_kcs` without a resolution (a Gap),
+  canonical `/solutions/<id>` URLs, and token failures as Gaps.
+- `pipeline.py` names both playbooks in doc-search briefs.
+  `validate.py` adds the `rhkcs` / `redhat-kcs` alias pair.
+  `mcp-dependencies.md`, the okp-doc-search skill and the README
+  document registration.
+
 ## 1.2.0 — 2026-12-13
 
 **Fixes from the first measured `/janus` run (#34–#37).** A theme case run
