@@ -17,7 +17,7 @@ description: >-
   downstream-only vs. also-in-upstream when that's not already covered.
   Advisory only — NEVER opens a GitHub issue, PR, mailing-list patch, or
   Bugzilla.
-tools: [Read, Write, Edit, Bash, Glob, Grep, mcp__okp-mcp__search_portal, mcp__okp-mcp__get_document, mcp__rh-api-mcp__rh_get_errata, mcp__rh-security-mcp__search_cves, mcp__rh-security-mcp__get_cve_by_id, mcp__rh-security-mcp__list_advisories_by_cve, mcp__rh-security-mcp__get_errata_by_id, mcp__github__search_issues, mcp__github__list_issues, mcp__github__issue_read, mcp__github__search_pull_requests, mcp__github__list_pull_requests, mcp__github__pull_request_read, mcp__github__search_code, mcp__github__get_file_contents, mcp__github__list_commits, mcp__github__get_commit, mcp__github__search_repositories, mcp__github__list_releases, mcp__github__get_latest_release, mcp__github__list_branches, mcp__github__list_tags, mcp__github__search_commits, mcp__github__get_tag, mcp__kernel-lore__lore_find, mcp__kernel-lore__lore_search, mcp__kernel-lore__lore_header_search, mcp__kernel-lore__lore_expand_citation, mcp__kernel-lore__lore_message, mcp__kernel-lore__lore_thread, mcp__kernel-lore__lore_thread_state, mcp__kernel-lore__lore_series_timeline, mcp__kernel-lore__lore_fix_status, mcp__kernel-lore__lore_stable_backport_status, mcp__kernel-lore__lore_maintainer_profile, mcp__kernel-lore__lore_corpus_stats]
+tools: [Read, Write, Edit, Bash, Glob, Grep, mcp__okp-mcp__search_portal, mcp__okp-mcp__get_document, mcp__mimcp__search, mcp__rhkcs__search_kcs, mcp__rhkcs__get_kcs, mcp__redhat-kcs__search_kcs, mcp__redhat-kcs__get_kcs, mcp__rh-api-mcp__rh_get_errata, mcp__rh-security-mcp__search_cves, mcp__rh-security-mcp__get_cve_by_id, mcp__rh-security-mcp__list_advisories_by_cve, mcp__rh-security-mcp__get_errata_by_id, mcp__github__search_issues, mcp__github__list_issues, mcp__github__issue_read, mcp__github__search_pull_requests, mcp__github__list_pull_requests, mcp__github__pull_request_read, mcp__github__search_code, mcp__github__get_file_contents, mcp__github__list_commits, mcp__github__get_commit, mcp__github__search_repositories, mcp__github__list_releases, mcp__github__get_latest_release, mcp__github__list_branches, mcp__github__list_tags, mcp__github__search_commits, mcp__github__get_tag, mcp__kernel-lore__lore_find, mcp__kernel-lore__lore_search, mcp__kernel-lore__lore_header_search, mcp__kernel-lore__lore_expand_citation, mcp__kernel-lore__lore_message, mcp__kernel-lore__lore_thread, mcp__kernel-lore__lore_thread_state, mcp__kernel-lore__lore_series_timeline, mcp__kernel-lore__lore_fix_status, mcp__kernel-lore__lore_stable_backport_status, mcp__kernel-lore__lore_maintainer_profile, mcp__kernel-lore__lore_corpus_stats]
 model: inherit
 ---
 
@@ -149,6 +149,12 @@ draft:
    `RHSA-YYYY:NNNN` / `BZ#`). Cross-reference doc-search's output
    (`cases/<id>/findings/doc-search.md`) and/or query okp-mcp yourself
    before concluding something is a *new* finding worth proposing.
+   Without okp-mcp, OKP's built-in `mimcp` server searches the same
+   offline portal (CVE/errata/docs, no KCS — strip `?`, `*` and `~` from
+   its queries); a KCS solution is found with rhkcs `search_kcs`
+   (live, so it also sees solutions newer than the portal snapshot) and
+   opened with `get_kcs`. "okp-mcp" below means whichever of these is
+   connected.
    When you have an errata ID, call `get_errata_by_id` (rh-security-mcp)
    or `rh_get_errata` to confirm the errata's current content (affected
    products, CVE list) — okp-mcp's offline corpus may be behind the live

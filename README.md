@@ -35,7 +35,7 @@ case, shows you the pipeline it intends to run, fans the stages out on
 approval, and hands you a ranked-hypothesis report at
 `cases/<id>/results/synthesis.md`.
 
-**CVE impact assessment** (needs okp-mcp):
+**CVE impact assessment** (needs okp-mcp or mimcp; rh-security-mcp recommended):
 
 ```
 /janus Does CVE-2024-1086 affect OpenShift 4.16 worker nodes?
@@ -132,7 +132,7 @@ flowchart TD
     fanout["2&nbsp;· Fan-out — launch stages in parallel"]
 
     subgraph stages["Static stages — each writes cases/&lt;id&gt;/findings/&lt;stage&gt;.md"]
-        ds["doc-search<br/>okp · rh-docs · rh-security · mslearn · aws"]
+        ds["doc-search<br/>okp/mimcp · rhkcs · rh-docs · rh-security · mslearn · aws"]
         st["source-trace<br/>casket (optional)"]
         ca["crash-analyze<br/>drgn · gdb"]
         ia["iac-author<br/>terraform · opentofu · ansible<br/>writes IaC, runs nothing"]
@@ -205,16 +205,16 @@ The pipeline has eleven composable stages connected by a universal
   reasons and writes in English first.
 - Reusable investigation patterns (drgn triage, CVE tracing, refuting an
   a-priori hypothesis, goroutine-leak repro, etc.) are inlined into each
-  agent so they travel with the plugin. Tool mechanics (okp-mcp query
-  rules, rh-security-mcp, casket pinning, cloud doc layers) and
+  agent so they travel with the plugin. Tool mechanics (okp-mcp / mimcp
+  query rules, rhkcs, rh-security-mcp, casket pinning, cloud doc layers) and
   synthesize's per-mode report templates are progressive-disclosure
   references under `skills/janus/references/`, loaded only when a brief
   names them.
 
 | Stage | Role | Tools | Safety | Model |
 |---|---|---|---|---|
-| doc-search | Red Hat docs / CVE / KB (+ ARO/Azure, ROSA/AWS layers) | okp-mcp, rh-docs, rh-security-mcp, rh-api-mcp, mslearn, aws-*, slack | Static | sonnet |
-| source-trace | Version-specific shipped source | casket-mcp (optional) | Static | sonnet |
+| doc-search | Red Hat docs / CVE / KB (+ ARO/Azure, ROSA/AWS layers) | okp-mcp or mimcp, rhkcs, rh-docs, rh-security-mcp, rh-api-mcp, mslearn, aws-*, slack | Static | sonnet |
+| source-trace | Version-specific shipped source | casket-mcp (optional), github (fix diffs) | Static | sonnet |
 | github-trace | Upstream PR / issue / commit (conditional) | github (read-only) | Static | sonnet |
 | jira-trace | Jira tickets (conditional) | atlassian (read-only) | Static | sonnet |
 | lore-trace | Upstream kernel patches, `Fixes:`, -stable, LKML (conditional) | kernel-lore (read-only) | Static | sonnet |
@@ -225,7 +225,7 @@ The pipeline has eleven composable stages connected by a universal
 | synthesize | All findings → English report | read only | Static | inherit |
 | localize | English report → Japanese | read only | Static | sonnet |
 | self-improver *(periodic)* | Metrics + improvement proposals | read only | Advisory | inherit |
-| upstream-adviser *(periodic)* | Upstream contribution drafts | okp, rh-security, github, kernel-lore (read-only) | Advisory | inherit |
+| upstream-adviser *(periodic)* | Upstream contribution drafts | okp/mimcp, rhkcs, rh-security, rh-api, github, kernel-lore (read-only) | Advisory | inherit |
 
 `inherit` runs on the session's model (Opus under an Opus lead, Sonnet in
 Sonnet-only environments). SKILL.md's roster is the source of truth;
@@ -274,17 +274,22 @@ dependencies** below for setup commands).
 
 | Server | Used by | Required? |
 |--------|---------|-----------|
-| [okp-mcp](https://github.com/rhel-lightspeed/okp-mcp) | doc-search (CVE / errata / KB) | Recommended |
+| [okp-mcp](https://github.com/rhel-lightspeed/okp-mcp) | doc-search, upstream-adviser (CVE / errata / KB) | Recommended (or mimcp) |
+| `mimcp` (built into the Offline Knowledge Portal 1.3+) | doc-search, upstream-adviser (CVE / errata / docs, offline; no KCS) | Alternative to okp-mcp |
+| [rhkcs-mcp](https://github.com/cldmnky/mcp-servers) (`rhkcs`) | doc-search, upstream-adviser (live KCS solutions) | Optional; recommended with mimcp |
 | [MCP server for Red Hat Documentation](https://docs.redhat.com/en/documentation/mcp_server_for_red_hat_documentation/current) (`rh-docs`) | doc-search (live docs.redhat.com) | Recommended |
-| [MCP server for Red Hat security content](https://docs.redhat.com/en/documentation/mcp_server_for_red_hat_security_content/1.0) (`rh-security-mcp`) | doc-search (live CVE / errata) | Recommended |
+| [MCP server for Red Hat security content](https://docs.redhat.com/en/documentation/mcp_server_for_red_hat_security_content/1.0) (`rh-security-mcp`) | doc-search, upstream-adviser (live CVE / errata) | Recommended |
+| `rh-api-mcp` | doc-search, upstream-adviser (errata by advisory ID, `rh_get_errata`) | Optional; fallback when rh-security-mcp is absent |
 | [casket-mcp](https://github.com/nogunix/ocp-source-collector/blob/main/mcp/README.md) | source-trace (versioned source) | Optional |
 | [drgn-mcp](https://github.com/walac/drgn-mcp) | crash-analyze (vmcore) | For crash cases |
-| [GitHub MCP](https://github.com/github/github-mcp-server) | github-trace, upstream-adviser | Optional |
+| [GitHub MCP](https://github.com/github/github-mcp-server) | github-trace, upstream-adviser, source-trace (fix diffs) | Optional |
 | [Atlassian Rovo MCP](https://support.atlassian.com/atlassian-rovo-mcp-server/) | jira-trace | Optional |
 | [kernel-lore-mcp](https://github.com/nogunix/kernel-lore-mcp) | lore-trace, upstream-adviser | Optional |
 | [openshift-mcp-server](https://github.com/openshift/openshift-mcp-server) | cluster-diag (live read-only) | For live-cluster cases |
 | [mslearn](https://github.com/MicrosoftDocs/mcp) | doc-search (ARO/Azure layer) | For ARO cases |
-| [aws-knowledge](https://knowledge-mcp.global.api.aws) | doc-search (ROSA/AWS layer) | For ROSA cases |
+| [aws-knowledge](https://knowledge-mcp.global.api.aws) / [aws-docs](https://github.com/awslabs/mcp) | doc-search (ROSA/AWS layer) | For ROSA cases |
+| [aws-support](https://github.com/awslabs/mcp) (read-only `describe_*`) | doc-search (ROSA/AWS layer) | Optional |
+| [aws-mcp](https://github.com/aws/agent-toolkit-for-aws) (Agent Toolkit for AWS, docs tools only) | doc-search (ROSA/AWS layer) | Optional |
 | [terraform-mcp-server](https://github.com/hashicorp/terraform-mcp-server) | iac-author | For lab IaC |
 | [opentofu-mcp-server](https://github.com/opentofu/opentofu-mcp-server) | iac-author (alternative or addition to terraform) | For lab IaC |
 | [ansible-dev-tools](https://github.com/ansible/ansible-dev-tools) | iac-author | For lab IaC |
@@ -293,7 +298,7 @@ dependencies** below for setup commands).
 
 Register each server under the name used here — a subagent's tool list is a
 fixed enumeration, so a differently named server is invisible to the stage.
-doc-search's optional layers (cloud docs, rh-docs) and cluster-diag's OpenShift server accept a second name too;
+doc-search's optional layers (cloud docs, rh-docs, rhkcs) and cluster-diag's OpenShift server accept a second name too;
 see [Server names matter](#server-names-matter).
 
 ### Optional CLI tools
@@ -379,7 +384,7 @@ adding `.agents/plugins.json` (`{"entries": [{"path": "plugins"}]}`).
 2. **Reduce MCP approval prompts** — JANUS stages call `call_mcp_tool` dozens
    of times per case. Run `/permissions` in the Antigravity CLI, open **Allow**
    → **+ Add new matcher...**, and add read-only server matchers (e.g.
-   `mcp(okp-mcp/*)`, `mcp(rh-security-mcp/*)`, `mcp(rh-docs/*)`,
+   `mcp(okp-mcp/*)`, `mcp(mimcp/*)`, `mcp(rhkcs/*)`, `mcp(rh-security-mcp/*)`, `mcp(rh-docs/*)`,
    `mcp(rh-api-mcp/*)`, `mcp(casket/*)`, `mcp(github/*)`, `mcp(kernel-lore/*)`,
    `mcp(mslearn/*)`) or `mcp(*)`. For unattended runs within the workspace, you
    can also start with `agy --mode auto` (JANUS `PreToolUse` hooks remain active).
@@ -389,7 +394,7 @@ adding `.agents/plugins.json` (`{"entries": [{"path": "plugins"}]}`).
    Antigravity's interactive OAuth flow uses `127.0.0.1` / `antigravity.google`.
    If interactive login fails, copy/refresh tokens from Claude Code's
    `~/.claude/.credentials.json` into `~/.gemini/antigravity-cli/mcp_oauth_tokens.json`
-   or rely on `okp-mcp` + `rh-api-mcp`.
+   or rely on `okp-mcp` / `mimcp` + `rh-api-mcp`.
 
 4. **Orchestrator (Argon) mode (recommended)** — Select **Orchestrator (Argon)**
    in Antigravity to split the JANUS lead across Planner (Argon) and Executor:
@@ -459,7 +464,7 @@ plugins/janus/
   skills/deck/                       # layer over Anthropic's pptx skill (required): JP fonts, diagrams, PDF/QA
   skills/gslides/                    # report → Google Slides via the gws CLI
   skills/md2pdf/                     # Markdown → PDF (pandoc + weasyprint, CJK)
-  skills/okp-doc-search/             # okp-mcp research entry point (→ janus/references/playbook-okp.md)
+  skills/okp-doc-search/             # okp-mcp research entry point (→ janus/references/playbook-okp.md; mimcp / rhkcs fallback)
   skills/ocp-triage-heuristics/      # experiential OCP live-cluster triage reference
   plugin.json, hooks.json            # Antigravity manifest + hooks (generated by sync-agy-agents.py --tracked)
   hooks/                             # secret-safety + evidence-lock/-shell/-drift + findings-truncation (PreToolUse denies) + mcp-boundary (MCP-call deny, both hosts) + evidence-chain (PostToolUse auto-seal)
@@ -561,10 +566,12 @@ Red Hat's hosted MCP server for CVE and advisory data. doc-search uses it
 first for every CVE / errata question: search with product, severity and
 date filters, per-product affected state (Fixed / Not affected / Will not
 fix …), CVE → advisory mapping, and the fixed RPMs of an advisory. It is
-live (CVEs appear the day they are published) where okp-mcp is a snapshot,
+live (CVEs appear the day they are published) where okp-mcp / mimcp is a snapshot,
 and it supersedes rh-api-mcp's `rh_get_errata`. It has no KCS solutions,
-so okp-mcp stays in the pipeline for workarounds. Same Red Hat SSO as
-rh-docs.
+so okp-mcp or rhkcs stays in the pipeline for workarounds. Same Red Hat
+SSO as rh-docs. When rh-security-mcp is not connected, doc-search confirms
+advisories with rh-api-mcp's `rh_get_errata`; that takes advisory IDs only,
+so a CVE is confirmed through the RHSA that fixes it.
 
 ```bash
 claude mcp add --scope user --transport http rh-security-mcp https://security-mcp.api.redhat.com/mcp
@@ -573,6 +580,57 @@ claude mcp add --scope user --transport http rh-security-mcp https://security-mc
 
 `rh-security-mcp` is the name Red Hat's setup page suggests, so no alias is
 needed.
+
+### rh-api-mcp — errata lookup by advisory ID (fallback)
+A Red Hat Customer Portal API server. JANUS grants it one tool,
+`rh_get_errata`: given an advisory ID (`RHSA-2024:4312`) it returns the
+live, authoritative advisory — severity, affected products and NVRs, CVE
+list, Bugzilla links. It has no search, so it confirms an ID that okp-mcp
+or mimcp surfaced rather than discovering one. doc-search and
+upstream-adviser use it only when rh-security-mcp is not connected, which
+makes it the live-errata path for hosts where Red Hat SSO cannot complete
+(see the Antigravity notes). Kernel advisories return very large payloads.
+No public server is referenced here; register yours under the name
+`rh-api-mcp` so the grant matches.
+
+### mimcp — the Offline Knowledge Portal's built-in MCP server
+RHOKP 1.3 and later serve an MCP server, `mimcp`, at `/mcp` on the portal's
+web port (8080 in the container), so the portal container alone is enough —
+no separate bridge. Red Hat is replacing okp-mcp with it. It has one tool,
+`search` (hybrid keyword + semantic, optional product/version filter), over
+the same offline corpus: documentation, CVEs and errata, but **no KCS
+solutions** and no fetch tool. doc-search uses okp-mcp when both are
+connected and mimcp otherwise; pair it with rhkcs for solutions and rh-docs
+for opening documents. Do not put `?`, `*` or `~` in its queries: they reach
+Solr unescaped and the word they touch stops matching
+(`playbook-mimcp.md`).
+
+```bash
+# expose the portal's web port, e.g. add to the redhat-okp container above:
+#   - containerPort: 8080
+#     hostPort: 8085
+claude mcp add --scope user --transport http mimcp http://localhost:8085/mcp
+```
+
+### rhkcs — live KCS solutions (community server)
+`rhkcs-mcp` from [cldmnky/mcp-servers](https://github.com/cldmnky/mcp-servers)
+searches the Customer Portal's KCS solutions and articles live
+(`search_kcs`) and opens a solution (`get_kcs`). It sees solutions newer than
+the offline snapshot, and it is the KCS source when only mimcp is connected.
+It is a community project, not a Red Hat product. It needs your Red Hat API
+offline token (<https://access.redhat.com/management/api>) in
+`RH_API_OFFLINE_TOKEN`.
+
+```bash
+# stdio
+claude mcp add --scope user -e RH_API_OFFLINE_TOKEN=<token> rhkcs -- rhkcs-mcp
+# or HTTP (no client auth — bind to localhost or a trusted network)
+rhkcs-mcp -http 127.0.0.1:8092 &
+claude mcp add --scope user --transport http rhkcs http://127.0.0.1:8092/mcp
+```
+
+The upstream README's `mcpServers` snippet names it `redhat-kcs`; doc-search
+and upstream-adviser grant both spellings.
 
 ### casket-mcp — versioned OpenShift / RHEL / CNV source code
 Used by source-trace to search and read the exact source behind a
@@ -659,6 +717,7 @@ becomes an underscore in the tool name.
 | AWS Support | `aws-support` | `awslabs.aws-support-mcp-server` |
 | Agent Toolkit for AWS | `aws-mcp` | `plugin:aws-core:aws-mcp` |
 | Red Hat Documentation | `rh-docs` | `Red-Hat-documentation` |
+| Red Hat KCS (rhkcs-mcp) | `rhkcs` | `redhat-kcs` |
 | OpenShift MCP (cluster-diag) | `openshift-mcp` | `openshift-mcp-server` |
 
 For OpenShift the second name is the project's own: its README snippets
@@ -1075,8 +1134,8 @@ that 302-redirects a missing path into an SSO login flow (returns 200)
 is classified **gated**, not live — existence unconfirmable without
 authenticating, so it's flagged for a human rather than passed or
 failed. 401/403/429 fold into the same class. A fully-unreachable
-network downgrades to a notice and passes, so air-gapped okp-mcp
-installs stay usable.
+network downgrades to a notice and passes, so air-gapped okp-mcp /
+mimcp installs stay usable.
 
 **Version provenance — `scripts/versioncheck.py`.** The drift the quote
 check can't see: a fact observed at one product version reworded into a

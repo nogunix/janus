@@ -498,6 +498,7 @@ MCP_SERVER_NAME_ALIASES = {
     # "Red Hat Documentation MCP Server", which `claude mcp add` rejects
     # (spaces), so it is not an alias anyone can actually register.
     "rh-docs": "Red-Hat-documentation",
+    "rhkcs": "redhat-kcs",
     # cluster-diag's live-read server: JANUS's short name and the project
     # name it is commonly registered under. (Its README's snippets use the
     # generic `kubernetes`, which is not granted — rename it.)
