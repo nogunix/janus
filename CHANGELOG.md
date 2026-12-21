@@ -2,6 +2,38 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.4.0 — 2026-12-21
+
+- **Source capture: findings quotes are checked against the primary
+  source.** quotecheck covered report → findings only; the hop from a
+  finding to the KCS, guide, ticket or thread it quoted had no check.
+  The new PostToolUse hook `hooks/source-capture.py` writes the result
+  of document-reading MCP tools verbatim to
+  `cases/<id>/audit/source-<NNN>-<server>-<tool>.md` and seals it, so the
+  copy is mechanical, not model-typed. Live cluster reads, Slack and AWS
+  support cases are never captured. The hook finds the case through
+  `cases/.active-case`, which `pipeline.py init` / `brief` write and
+  `handoff` removes.
+- **Structure-first reading (after PageIndex).** New `outline.py` builds
+  a heading tree with line ranges, deterministically and with no model.
+  The hook returns it with a long capture, so a stage reads one section
+  by line range instead of the whole document.
+- **`quotecheck.py` findings mode** (`cases/<id>` or one findings file):
+  a quote attributed to `audit/source-*.md#L<a>-L<b>` must appear
+  verbatim inside that range. HTML entities are decoded for captures.
+  `pipeline.py freeze` runs it and refuses to freeze on a FAIL.
+  **`linkcheck.py`** resolves `#L<a>-L<b>` line-range fragments.
+- Stage contract item 6 and `references/source-capture.md`; doc-search,
+  source-trace, github-trace, jira-trace and lore-trace point at it.
+  SKILL.md was tightened in a few places to stay under Antigravity's
+  24,000-byte body limit.
+- Hardening from review: report-mode quotecheck ignores a finding's own
+  blockquote markers, so a wrapped source quote can be reflowed into the
+  report. outline.py folds excess siblings instead of dropping them and
+  matches fence length. Captures retry on a filename collision. One
+  `\n`-only line rule is shared by outline, quotecheck and linkcheck.
+  On Antigravity, captures are written silently and found by Glob.
+
 ## 1.3.1 — 2026-12-14
 
 - **`playbook-mimcp.md`: confirm through `rh_get_errata` when

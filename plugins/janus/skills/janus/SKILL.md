@@ -52,7 +52,7 @@ human makes the final call.**
 - **github-trace, jira-trace and lore-trace** are conditional follow-up stages: launch them at fan-in when another stage's findings reference a GitHub PR/issue/commit, a Jira ticket, or an upstream kernel commit / patch / LKML thread that no other stage can open. Include up front only when the case question itself names one.
 - **source-trace** is opportunistic (`casket` MCP is optional). When preflight finds no `casket` server connected, drop source-trace silently and note it once as a gap in the report.
 - **cluster-diag** is a live read: `cluster` track only, on the `cluster_context` approved at step 2 (see Safety).
-- **iac-author and lab-verify** are one lab split at the execution boundary (`iac-author | [approve] lab-verify`). Writing `.tf`/`.yml` touches nothing, so iac-author is static and autonomous; applying that code is lab-verify's job behind `review-queue/APPROVE_<id>.md` via explicit Bash commands recorded in `audit/`. The executing ansible-MCP tools (`ansible_navigator`, `ade_setup_environment`) are granted to no stage, and terraform grants are enumerated, never wildcarded.
+- **iac-author and lab-verify** are one lab split at the execution boundary (`iac-author | [approve] lab-verify`). Writing `.tf`/`.yml` touches nothing, so iac-author is static and autonomous; applying that code is lab-verify's job behind `review-queue/APPROVE_<id>.md` via explicit Bash commands recorded in `audit/`. Tool grants keep execution out of every other stage (`validate.py`).
 
 ## Periodic agents (outside the pipeline)
 
@@ -136,7 +136,7 @@ Then check each composed stage's required MCP server (`claude mcp list` or `agy 
 - `iac-author` → `terraform` / `opentofu` and/or `ansible` (runs with either connected, recording the missing half as a gap; drop only when neither is connected)
 - `lab-verify` → `linux`
 
-Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not connected is **dropped and recorded as a gap** — never launched to fail at runtime. Not shown `✔ Connected` = not connected: drop it (still run `init` first), listing `<stage>: <server> not connected` in `cases/<id>/audit/dropped-stages.md` (rewritten each step-1 run). Do not keep it with a "may fail" or "connection unconfirmed" caveat, and do not count tools visible in your session as proof (advertised ≠ connected). Step 2 proposes the reduced pipeline; connecting the server is the human's call, then redo step 1. If nothing is left to run, offer options; never answer the question from memory.
+Server names must match the enumerated tool grants (optionality and accepted aliases: `references/mcp-dependencies.md`). A stage whose required server is not shown `✔ Connected` is **dropped and recorded as a gap**, never launched to fail at runtime: still run `init`, then list `<stage>: <server> not connected` in `cases/<id>/audit/dropped-stages.md` (rewritten each step-1 run). No "may fail" / "unconfirmed" caveat; tools visible in your session are not proof (advertised ≠ connected). Step 2 proposes the reduced pipeline; connecting the server is the human's call, then redo step 1. If nothing is left to run, offer options; never answer from memory.
 
 ### 2. Present the pipeline to the human
 
@@ -163,7 +163,7 @@ Launch the approved static stages (and `cluster-diag`) simultaneously as backgro
 python3 <skill-dir>/scripts/pipeline.py brief cases/<id> <stage> [--append <file> ...]
 ```
 
-`brief` copies itself to `audit/briefs/` and fills in the output contract (`findings/<stage>.md`, then `SendMessage` / `send_message`; on failure `status: partial|failed`, then notify), the stage contract below with `<id>`/`<stage>`/`<skill-dir>` resolved, absolute paths of the stage's playbooks, plus `references/doc-search-azure.md` / `-aws.md` per platform `case.yaml` names. The lead adds with `--append` (copied verbatim, never by path) relevant `janus-lessons` entries and, for OpenShift symptoms, `ocp-triage-heuristics` sections with 🔍/⚠️ tags kept (⚠️ is report-only).
+`brief` copies itself to `audit/briefs/` and fills in the output contract (`findings/<stage>.md`, then `SendMessage` / `send_message`; on failure `status: partial|failed`), the stage contract below with `<id>`/`<stage>`/`<skill-dir>` resolved, absolute paths of the stage's playbooks, plus `references/doc-search-azure.md` / `-aws.md` per platform `case.yaml` names. The lead adds with `--append` (copied verbatim, never by path) relevant `janus-lessons` entries and, for OpenShift symptoms, `ocp-triage-heuristics` sections with 🔍/⚠️ tags kept (⚠️ is report-only).
 
 **The stage contract** (`brief` reads it from this file — edit it only here):
 
@@ -192,6 +192,12 @@ Stage contract:
 4. Negative results are evidence — report them explicitly.
 5. Downloads, clones and scratch output go under cases/<id>/artifacts/,
    never /tmp or findings/.
+6. A hook captures document-reading MCP results verbatim to
+   cases/<id>/audit/source-<NNN>-<server>-<tool>.md and names the file.
+   Quote what a claim rests on from it; run quotecheck.py on your file:
+     > <text copied from the capture>
+     > — audit/source-<NNN>-<server>-<tool>.md#L<a>-L<b>
+   Details: <skill-dir>/references/source-capture.md.
 ```
 
 ### 4. Gate dynamic stages
@@ -205,7 +211,7 @@ If `iac-author` failed or left `TODO(iac-author)` markers, do not launch `lab-ve
 
 ### 5. Fan in (collect) — and gap-driven follow-up
 
-**The findings file on disk is the authoritative completion signal.** On every wake while stages are outstanding, run `pipeline.py status cases/<id>`: briefed stages vs `findings/`, never-launched stages (→ gaps), budget, and the `findings.py digest` — read that, not the full files. Exit `0` = all files on disk (**proceed even if a notification never arrived**), `3` = outstanding, `1` = `lint FAIL` (have that stage fix its file before step 6). A stage with no file, silent well past its expected duration, is failed: `freeze --failed <stage> --reason "<why>"` notes it in `audit/` and proceeds. Record each returned run's host-reported usage with `pipeline.py usage` (flags: `references/pipeline-cli.md`).
+**The findings file on disk is the authoritative completion signal.** On every wake while stages are outstanding, run `pipeline.py status cases/<id>` (briefed vs `findings/`, never-launched stages → gaps, budget, `findings.py digest`) — read that, not the full files. Exit `0` = all files on disk (**proceed even if a notification never arrived**), `3` = outstanding, `1` = `lint FAIL` (have that stage fix its file before step 6). A stage silent well past its expected duration with no file is failed: `freeze --failed <stage> --reason "<why>"` notes it in `audit/`. Record each returned run's host-reported usage with `pipeline.py usage` (flags: `references/pipeline-cli.md`).
 
 **Budgeted convergence loop.** From the digest, route gaps to follow-up stages, read their findings, and repeat until the first of:
 - **converged** — every primary objective has `VERIFIED` evidence (`status` lists VERIFIED findings; whether they answer the objectives is the lead's call): stop early;
@@ -239,7 +245,7 @@ python3 <skill-dir>/scripts/pipeline.py freeze cases/<id>
 python3 <skill-dir>/scripts/pipeline.py brief cases/<id> synthesize --append cases/<id>/audit/dropped-stages.md  # when it exists
 ```
 
-`freeze` runs `findings.py lint` and `chain.py verify`, writes `anchors.py` output to `audit/anchor-map.tsv`, then `chain.py seal` and `lock` — nothing is sealed or locked if a step fails. The brief names `audit/anchor-map.tsv` (never pasted), the `mode:` report template, and the `reportlint.py` / `linkcheck.py` / `quotecheck.py` runs `synthesize` does on its own report. **Synthesize always writes in English**: `results/synthesis.md` for `en`; `results/synthesis-en.md` for `ja`, then step 6a. A send-back revision re-runs `brief … synthesize` (a relaunch, not charged).
+`freeze` runs `findings.py lint`, `quotecheck.py` and `chain.py verify` on the findings, writes `audit/anchor-map.tsv`, then seals and locks — nothing if a step fails. The brief names `audit/anchor-map.tsv` (never pasted), the `mode:` report template, and the `reportlint.py` / `linkcheck.py` / `quotecheck.py` runs `synthesize` does on its own report. **Synthesize always writes in English**: `results/synthesis.md` for `en`; `results/synthesis-en.md` for `ja`, then step 6a. A send-back revision re-runs `brief … synthesize` (a relaunch, not charged).
 
 ### 6a. Launch localize (only when `report_language` ≠ `en`)
 
@@ -297,7 +303,7 @@ Never read source, search docs, chase PRs/Jira, analyze crashes, write IaC, buil
 | jira-trace | sonnet | Ticket reading and link following |
 | lore-trace | sonnet | Mailing-list search and thread reading |
 | cluster-diag | sonnet | Read-only API/metric queries |
-| crash-analyze | inherit | Heavy reasoning — the session's model: Opus from an Opus session, Sonnet where only Sonnet exists (e.g., Vertex AI) |
+| crash-analyze | inherit | Heavy reasoning — the session's model (see below) |
 | iac-author | sonnet | Registry lookup and templating against a documented schema |
 | lab-verify | inherit | Heavy reasoning — as crash-analyze |
 | synthesize | inherit | Heavy reasoning — contradiction resolution, hypothesis ranking |

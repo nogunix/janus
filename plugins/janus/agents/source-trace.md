@@ -28,6 +28,7 @@ Read `cases/<id>/case.yaml` for:
 | File | Read before | Covers |
 |---|---|---|
 | `references/playbook-casket.md` | the first casket-mcp call (every run) | resolving trees (image → source, wrapper repos / `SUBMODULES.tsv`, OCP-version keying, phase ids), the large-tree fallback and kernel subsystem map, version diffs (`release_diff`, `rpm_source`, SRPM paths), `check_patch_shipped` / `find_dependency_users`, NVR/SHA pinning and `permalink`, layer-specific knowledge (CNV multipath, virt-core delta, TrustyAI, SCSI PR) |
+| `references/source-capture.md` | the first `janus source-capture:` note after a tool call | reading a captured document by outline and line range, the verbatim-quote format quotecheck checks, fail direction |
 
 Your brief lists its absolute path; otherwise it is
 `<skill-dir>/references/playbook-casket.md` (`<skill-dir>` is on the

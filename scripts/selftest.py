@@ -566,6 +566,185 @@ def test_quotecheck():
             "a report without quotes warns instead of failing",
         )
 
+    _test_quotecheck_findings(quotecheck)
+
+def test_outline():
+    """outline.py: the deterministic table of contents source captures are read by."""
+    ol = load("outline")
+    doc = ("intro line\n"
+           "# Top\n\nbody\n"
+           "## Sub A\n\n```\n# not a heading\n```\n"
+           "## Sub B\nb text\n"
+           "# Second\nend\n")
+    nodes = ol.outline(doc)
+    titles = [n["title"] for n in nodes]
+    check(titles == ["(preamble)", "Top", "Sub A", "Sub B", "Second"],
+          "outline: preamble + ATX headings, fenced `#` lines ignored")
+    by = {n["title"]: n for n in nodes}
+    check((by["Top"]["start"], by["Top"]["end"]) == (2, 11)
+          and (by["Sub A"]["start"], by["Sub A"]["end"]) == (5, 9)
+          and (by["(preamble)"]["start"], by["(preamble)"]["end"]) == (1, 1),
+          "outline: a node's range covers its subtree, ending before the next same-level heading")
+    check([n["id"] for n in nodes] == ["0000", "0001", "0002", "0003", "0004"],
+          "outline: node ids are sequential and zero-padded")
+    thin = ol.outline(doc, max_nodes=3)
+    check([n["title"] for n in thin] == ["(preamble)", "Top", "Second"],
+          "outline: --max-nodes drops the deepest level first")
+    flat = "\n".join(f"log line {i}" for i in range(1, 451))
+    win = ol.outline(flat)
+    check([ (n["start"], n["end"]) for n in win] == [(1, 200), (201, 400), (401, 450)],
+          "outline: a long heading-less file falls back to fixed line windows")
+    fields = ol.outline("<!-- hdr -->\n<!-- field: content -->\n# Doc\ntext\n<!-- field: comments[0].body -->\nc\n")
+    check([(n["title"], n["level"]) for n in fields][1:] ==
+          [("[content]", 0), ("Doc", 1), ("[comments[0].body]", 0)],
+          "outline: capture field markers are the top level, document headings nest under them")
+    check(ol.estimate_tokens("abcd" * 10) == 10 and ol.estimate_tokens("根拠") == 2,
+          "outline: token estimate is ASCII/4 plus one per non-ASCII char")
+    many = "<!-- hdr -->\n" + "".join(f"# S{i}\ntext {i}\n" for i in range(40))
+    nodes = ol.outline(many, max_nodes=40)
+    check(len(nodes) == 40 and nodes[-1]["title"].startswith("(… 2 more sections")
+          and nodes[-1]["end"] == 81 and nodes[1]["title"] == "S0",
+          "outline: siblings over the limit fold into one node instead of vanishing")
+    fenced = "# A\n````\n```\n# not a heading\n```\n````\n# B\n"
+    check([n["title"] for n in ol.outline(fenced)] == ["A", "B"],
+          "outline: a ``` line inside a ```` block does not close it")
+    link, qc = load("linkcheck"), load("quotecheck")
+    odd = "h\nfirst\u2028second\fthird\r\nlast\n"
+    check(ol.file_lines(odd) == link.file_lines(odd) == qc.file_lines(odd)
+          == ["h", "first\u2028second\fthird", "last"],
+          "outline/linkcheck/quotecheck: one line rule (\\n only), so #L citations agree")
+
+
+def test_source_capture_hook():
+    """hooks/source-capture.py writes, seals, dedups and scopes MCP captures."""
+    cap = load("source-capture", HOOKS)
+    chain = load("chain")
+    check(cap.wanted("okp-mcp", "get_document") and cap.wanted("plugin_aws-core_aws-mcp", "aws___read_documentation")
+          and cap.wanted("mimcp", "search") and not cap.wanted("slack", "search_messages")
+          and not cap.wanted("openshift-mcp", "pods_log") and not cap.wanted("filesystem", "read_file")
+          and cap.wanted("casket", "read_file"),
+          "source-capture: only document-reading tools are captured, server-scoped where names are generic")
+    check(cap.resolve("call_mcp_tool", {"ServerName": "rhkcs", "ToolName": "get_kcs", "Arguments": "{\"id\": 1}"})
+          == ("rhkcs", "get_kcs", {"id": 1}),
+          "source-capture: Antigravity call_mcp_tool resolves to server/tool/args")
+    body = cap.response_text([{"type": "text", "text": json.dumps(
+        {"title": "T", "content": "line one\nline two &amp; three"})}])
+    check("- **title**: T" in body and "<!-- field: content -->\nline one\nline two &amp; three" in body,
+          "source-capture: JSON results flatten to markdown with the text kept byte-for-byte")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        case = root / "cases" / "C1"
+        (case / "audit").mkdir(parents=True)
+        (case / "case.yaml").write_text("id: C1\nstatus: in_progress\n")
+        payload = {"tool_name": "mcp__okp-mcp__get_document", "tool_input": {"doc_id": "/solutions/1"},
+                   "cwd": str(root), "tool_response": [{"type": "text", "text": "# KCS\n\nResolution text.\n"}]}
+
+        def fire(data):
+            proc = subprocess.run([sys.executable, str(HOOKS / "source-capture.py")],
+                                  input=json.dumps(data), capture_output=True, text=True,
+                                  env={"PATH": "/usr/bin:/bin"})
+            return proc.returncode, proc.stdout
+
+        rc, out = fire(payload)
+        check(rc == 0 and out == "" and not list((case / "audit").glob("source-*")),
+              "source-capture: no cases/.active-case → no capture, no output")
+        (root / "cases" / ".active-case").write_text("C1\n")
+        rc, out = fire(payload)
+        caps = sorted((case / "audit").glob("source-*.md"))
+        ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+        check(rc == 0 and [c.name for c in caps] == ["source-001-okp-mcp-get_document.md"]
+              and "audit/source-001-okp-mcp-get_document.md" in ctx,
+              "source-capture: a document read is written to audit/source-NNN-<server>-<tool>.md and named")
+        check(caps and caps[0].read_text().splitlines()[1:] == ["# KCS", "", "Resolution text."]
+              and "sha256=" in caps[0].read_text().splitlines()[0],
+              "source-capture: line 1 is the header, the document follows verbatim")
+        check(not chain.verify(case)[0] and "audit/source-001-okp-mcp-get_document.md" in (case / "chain.jsonl").read_text(),
+              "source-capture: the capture is sealed into chain.jsonl")
+        rc, out = fire(payload)
+        check(len(list((case / "audit").glob("source-*.md"))) == 1 and "already captured" in out,
+              "source-capture: an identical result is not captured twice")
+        rc, out = fire(dict(payload, tool_name="mcp__slack__search_messages"))
+        check(out == "" and len(list((case / "audit").glob("source-*.md"))) == 1,
+              "source-capture: tools outside the allowlist are never captured")
+        long_doc = "# Guide\n" + "".join(f"## Section {i}\n" + "word " * 400 + "\n" for i in range(5))
+        rc, out = fire(dict(payload, tool_response=long_doc))
+        ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        check("source-002-" in ctx and "Outline" in ctx and "Section 3" in ctx,
+              "source-capture: a long document comes back with its outline")
+        (case / "case.yaml").write_text("id: C1\nstatus: done\n")
+        rc, out = fire(dict(payload, tool_response="# other\n"))
+        check(out == "" and len(list((case / "audit").glob("source-*.md"))) == 2,
+              "source-capture: a closed case is never captured into")
+        rc, out = fire({"tool_name": "mcp__okp-mcp__get_document"})
+        check(rc == 0, "source-capture: a malformed payload fails open")
+        (case / "case.yaml").write_text("id: C1\nstatus: in_progress\n")
+        real_next = cap.next_path
+        taken = case / "audit" / "source-003-okp-mcp-get_document.md"
+        taken.write_text("<!-- someone else -->\nx\n")
+        calls = []
+
+        def racing_next(audit, server, tool):
+            calls.append(1)
+            return taken if len(calls) == 1 else real_next(audit, server, tool)
+
+        cap.next_path = racing_next
+        try:
+            path, created = cap.capture(case, "okp-mcp", "get_document", {}, "# raced\n")
+        finally:
+            cap.next_path = real_next
+        check(created and path.name == "source-004-okp-mcp-get_document.md"
+              and taken.read_text().startswith("<!-- someone else"),
+              "source-capture: a filename taken by a parallel capture is retried, not lost or overwritten")
+
+
+def _test_quotecheck_findings(quotecheck):
+    """Findings mode: a finding's quote is checked against the source capture it cites."""
+    with tempfile.TemporaryDirectory() as td:
+        case = Path(td) / "cases" / "2026-01-01-selftest"
+        (case / "findings").mkdir(parents=True)
+        (case / "audit").mkdir()
+        (case / "audit" / "source-001-okp-mcp-get_document.md").write_text(
+            "<!-- janus source capture | sha256=x -->\n# KCS\n\nThe operator blocks the\n"
+            "update until an admin acks &amp; waits.\n\nOther text.\n")
+        f = case / "findings" / "doc-search.md"
+
+        def verdict(quote_lines, attribution):
+            f.write_text("### F1: t\n- **Detail**: d\n" + "".join(f"  > {l}\n" for l in quote_lines)
+                         + f"  > — {attribution}\n")
+            return quotecheck.run(f, findings_mode=True)
+
+        p, _, ok = verdict(["The operator blocks the update", "until an admin acks & waits."],
+                           "audit/source-001-okp-mcp-get_document.md#L4-L5")
+        check(not p and ok == 1, "quotecheck findings: a quote inside its cited range passes, entities decoded")
+        p, _, _ = verdict(["The operator blocks the update"], "audit/source-001-okp-mcp-get_document.md#L6-L7")
+        check(p and "found from L4" in p[0], "quotecheck findings: a quote outside the cited range FAILs and names its line")
+        p, _, _ = verdict(["The operator delays the update"], "audit/source-001-okp-mcp-get_document.md")
+        check(p and "not found verbatim" in p[0], "quotecheck findings: a mutated quote FAILs")
+        p, _, _ = verdict(["x"], "audit/source-001-okp-mcp-get_document.md#L40")
+        check(p and "outside" in p[0], "quotecheck findings: a range past the end of the capture FAILs")
+        p, _, _ = verdict(["x"], "audit/source-099-none.md")
+        check(p and "does not exist" in p[0], "quotecheck findings: a quote citing a missing capture FAILs")
+        p, _, _ = verdict(["Other text."], "[src](../audit/source-001-okp-mcp-get_document.md#L7)")
+        check(not p, "quotecheck findings: the linked attribution form resolves from findings/")
+        f.write_text("### F1: t\n- **Detail**: no quotes here\n")
+        p, w, ok = quotecheck.run(f, findings_mode=True)
+        check(not p and not w, "quotecheck findings: a findings file without quotes is silent")
+        rc = subprocess.run([sys.executable, str(SCRIPTS / "quotecheck.py"), str(case)],
+                            capture_output=True, text=True)
+        check(rc.returncode == 0 and "no source quotes" in rc.stdout,
+              "quotecheck findings: the case-dir form checks every findings file")
+        f.write_text("### F1: t\n- **Detail**: d\n  > The operator blocks the\n"
+                     "  > update until an admin acks & waits.\n"
+                     "  > — audit/source-001-okp-mcp-get_document.md#L4-L5\n")
+        p1, _, _ = quotecheck.run(f, findings_mode=True)
+        (case / "results").mkdir()
+        report = case / "results" / "synthesis.md"
+        report.write_text("# R\n\n> The operator blocks the update until an admin acks & waits.\n"
+                          "> — [F1](../findings/doc-search.md#f1-t)\n")
+        p2, _, ok2 = quotecheck.run(report)
+        check(not p1 and not p2 and ok2 == 1,
+              "quotecheck: a wrapped finding quote passes against its capture and, reflowed, in the report")
+
 
 def test_urlcheck():
     urlcheck = load("urlcheck")
@@ -1028,6 +1207,22 @@ def test_linkcheck():
             not problems and any("no local evidence links" in w for w in warnings),
             "a report with no links warns, but does not FAIL",
         )
+
+    _test_linkcheck_line_ranges(link)
+
+def _test_linkcheck_line_ranges(link):
+    with tempfile.TemporaryDirectory() as td:
+        case = Path(td) / "cases" / "2026-01-01-selftest"
+        (case / "results").mkdir(parents=True)
+        (case / "audit").mkdir()
+        (case / "audit" / "source-001-x-y.md").write_text("a\nb\nc\n")
+        report = case / "results" / "synthesis.md"
+        report.write_text("# R\n\n[s](../audit/source-001-x-y.md#L2-L3) [t](../audit/source-001-x-y.md#L1)\n")
+        p, _, ok = link.run(report)
+        check(not p and ok == 2, "linkcheck: a #L<a>-L<b> line range inside the file resolves")
+        report.write_text("# R\n\n[s](../audit/source-001-x-y.md#L2-L9)\n")
+        p, _, _ = link.run(report)
+        check(p and "outside" in p[0], "linkcheck: a line range past the end of the file FAILs")
 
 
 def test_anchors():
@@ -2392,6 +2587,16 @@ def test_pipeline():
               and "doc-search F1" in out,
               "pipeline status: complete, budget spent, VERIFIED findings listed, digest run")
 
+        check((case.parent / ".active-case").read_text().strip() == case.name,
+              "pipeline brief: cases/.active-case points source-capture at the case")
+        jira_file = case / "findings" / "jira-trace.md"
+        good = jira_file.read_text()
+        (case / "audit" / "source-001-okp-get_document.md").write_text("<!-- hdr -->\nThe real text.\n")
+        jira_file.write_text(good + "\n> The altered text.\n> — audit/source-001-okp-get_document.md#L2\n")
+        rc, out = run("freeze", case)
+        check(rc == 1 and "quotecheck.py FAILed" in out and not chain.verify(case)[0],
+              "pipeline freeze: a findings quote that misquotes its source capture refuses the freeze")
+        jira_file.write_text(good)
         rc, out = run("freeze", case)
         amap = case / "audit" / "anchor-map.tsv"
         rc_a, anchors_out = pl._run("anchors.py", case / "findings")
@@ -2526,6 +2731,8 @@ def test_pipeline():
         check(rc == 0 and "status: needs_human" in (case / "case.yaml").read_text()
               and not (case / "case.yaml").stat().st_mode & 0o222,
               "pipeline handoff: needs_human closes case.yaml via chain.py close")
+        check(not (case.parent / ".active-case").exists(),
+              "pipeline handoff: closing the case removes cases/.active-case")
 
         # Depth, supplements and the dynamic-stage gate on a roomier budget.
         case2 = cases / "P2"
@@ -2665,6 +2872,8 @@ def main():
     test_evidence_drift_hook()
     test_retire()
     test_quotecheck()
+    test_outline()
+    test_source_capture_hook()
     test_urlcheck()
     test_versioncheck()
     test_linkcheck()

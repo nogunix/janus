@@ -132,6 +132,16 @@ the table's value as a guess.
 ## Rules
 
 - Write the file before SendMessage.
+- **Quote the capture, not your memory of the tool result.** Issue,
+  thread, patch and file reads are usually captured verbatim to
+  `cases/<id>/audit/source-<NNN>-<server>-<tool>.md` by a hook that
+  names the file after the call. When a capture exists, quote the
+  comment, message or line a finding rests on from that file,
+  attributed to `audit/source-<NNN>-….md#L<a>-L<b>`, and run
+  `quotecheck.py` on your findings file. No capture (an oversized or
+  failed read) → no source quote; keep the Ref as before (stage
+  contract item 6; format and outline-first reading in
+  `references/source-capture.md`).
 - **Read-only.** NEVER reply to, post to, or send a patch to any list —
   even if a tool that could do so were advertised. Your grants are
   enumerated read tools; your restraint is the second layer.

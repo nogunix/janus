@@ -43,7 +43,8 @@ status   compares the briefed (active) stages against findings/*.md on
          stage has its file, 3 while one is outstanding, 1 on a lint FAIL.
 freeze   refuses while an active stage has no findings file (unless named
          with --failed, which records an audit note instead), then runs
-         `findings.py lint`, `chain.py verify`, saves `anchors.py` output
+         `findings.py lint`, `quotecheck.py` on the findings (source
+         quotes against their captures), `chain.py verify`, saves `anchors.py` output
          to audit/anchor-map.tsv, and runs `chain.py seal` and `lock`.
 usage    appends the token usage of one subagent run to
          audit/usage/runs.jsonl (telemetry for issue #30's measurements;
@@ -174,6 +175,32 @@ def _run(script, *args):
         text=True,
     )
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+
+ACTIVE_POINTER = ".active-case"
+
+
+def mark_active(case_dir):
+    """Point hooks/source-capture.py at this case (`cases/.active-case`).
+
+    MCP calls carry no case path, so the capture hook reads the pointer.
+    Written at init and on every brief (which also refreshes its age),
+    removed at handoff. Best-effort: a failure only means no capture."""
+    case_dir = Path(case_dir).resolve()
+    try:
+        (case_dir.parent / ACTIVE_POINTER).write_text(case_dir.name + "\n", encoding="utf-8")
+    except OSError as e:
+        print(f"notice: {ACTIVE_POINTER} not written ({e}) — source capture is off", file=sys.stderr)
+
+
+def clear_active(case_dir):
+    case_dir = Path(case_dir).resolve()
+    pointer = case_dir.parent / ACTIVE_POINTER
+    try:
+        if pointer.read_text(encoding="utf-8").strip() == case_dir.name:
+            pointer.unlink()
+    except OSError:
+        pass
 
 
 def _now():
@@ -379,6 +406,7 @@ def cmd_init(args):
         warning = github_upfront_warning(args)
         if warning:
             print(warning)
+        mark_active(case_dir)
     return rc
 
 
@@ -647,6 +675,7 @@ def cmd_brief(args):
     briefs.mkdir(parents=True, exist_ok=True)
     path = briefs / f"{Path(meta['output']).stem}.md"
     path.write_text(text, encoding="utf-8")
+    mark_active(case_dir)
     sys.stdout.write(text)
     if meta["stage"] not in REPORT_STAGES:
         b = budget(case)
@@ -1116,6 +1145,13 @@ def cmd_freeze(args):
     if rc != 0:
         print(out.rstrip())
         raise PipelineError("findings.py lint FAILed — message the stage to fix its file first")
+    rc, out = _run("quotecheck.py", case_dir)
+    if rc != 0:
+        print(out.rstrip())
+        raise PipelineError(
+            "quotecheck.py FAILed on a findings quote — a finding misquotes the source "
+            "capture it cites; message the stage to fix its file first"
+        )
     rc, out = _run("chain.py", "verify", case_dir)
     print(out.rstrip())
     if rc != 0:
@@ -1189,6 +1225,8 @@ def cmd_handoff(args):
             raise PipelineError("sendback.py says ESCALATE — the case is needs_human, not done")
     rc, out = _run("chain.py", "close", case_dir, "--status", args.status)
     print(out.rstrip())
+    if rc == 0:
+        clear_active(case_dir)
     return rc
 
 
