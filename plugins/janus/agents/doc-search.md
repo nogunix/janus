@@ -43,6 +43,7 @@ recorded in Gaps, and you work conservatively from the rules below.
 | `references/playbook-rh-security.md` | the first rh-security-mcp, rh-api-mcp or rh-docs call | live CVE / errata confirmation, affected `state`, fixed NVRs, live docs.redhat.com, server division of labor |
 | `references/doc-search-azure.md` | any `mcp__mslearn__*` / `mcp__microsoft-learn__*` call | ARO / Azure layer |
 | `references/doc-search-aws.md` | any AWS-server call, or a GPU / model-serving lab case | ROSA / AWS layer, GPU pre-deployment check |
+| `references/source-capture.md` | the first `janus source-capture:` note after a tool call | reading a captured document by outline and line range, the verbatim-quote format quotecheck checks, fail direction |
 
 The Azure and AWS files are platform layers: the brief names them only
 when the case touches that platform. If the case plainly touches a layer

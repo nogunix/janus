@@ -26,7 +26,8 @@ push and PR; `validate.py`'s `validate_dual_host_sync()` covers the
 `selftest.py` has no test filter. Its test functions are `test_chain`,
 `test_findings_truncation_hook`, `test_retire`, `test_evidence_drift_hook`,
 `test_lock`, `test_evidence_shell_hook`, `test_approvalcheck`,
-`test_hook_error_log`, `test_quotecheck`, `test_urlcheck`,
+`test_hook_error_log`, `test_quotecheck`, `test_outline`,
+`test_source_capture_hook`, `test_urlcheck`,
 `test_versioncheck`, `test_caselint`, `test_linkcheck`, `test_anchors`,
 `test_prosecheck`, `test_reportlint`, `test_sendback`, `test_gates`,
 `test_findings`, `test_gslides`, `test_jpfont`, `test_close`,
@@ -67,6 +68,8 @@ python3 plugins/janus/skills/janus/scripts/chain.py verify cases/<id>
 python3 plugins/janus/skills/janus/scripts/chain.py seal|lock|unlock cases/<id> [file ...]
 python3 plugins/janus/skills/janus/scripts/chain.py close cases/<id> [--status done|needs_human|failed]
 python3 plugins/janus/skills/janus/scripts/quotecheck.py cases/<id>/results/synthesis.md
+python3 plugins/janus/skills/janus/scripts/quotecheck.py cases/<id>     # findings vs source captures
+python3 plugins/janus/skills/janus/scripts/outline.py cases/<id>/audit/source-<NNN>-….md
 python3 plugins/janus/skills/janus/scripts/urlcheck.py cases/<id>/results/synthesis.md
 python3 plugins/janus/skills/janus/scripts/versioncheck.py cases/<id>
 ```
@@ -219,7 +222,9 @@ accidentally removing load-bearing discipline:
   recomputed: the confidence/basis tallies, the per-stage `model:` keys,
   the Stages Used counts, and the rank rule over each hypothesis's cited
   findings), `quotecheck.py` (report quotes must appear verbatim in the
-  finding they cite), `urlcheck.py` (dead citations), `versioncheck.py`
+  finding they cite; in findings mode, run by `freeze`, a finding's quote
+  must sit verbatim inside the cited line range of the `audit/source-*`
+  capture it names), `urlcheck.py` (dead citations), `versioncheck.py`
   (version-provenance drift), `linkcheck.py` (every local evidence link in
   the report resolves to a real file and anchor — the offline counterpart
   to urlcheck), and `prosecheck.py` (Japanese report prose: four
@@ -246,7 +251,13 @@ accidentally removing load-bearing discipline:
   Claude Code (static grants first) stays fail-open. The host comes from
   `--host antigravity`, which `sync-agy-agents.py` appends to every
   generated Antigravity hook command, never from the payload.
-  `evidence-chain.py` is the PostToolUse auto-seal.
+  `evidence-chain.py` is the PostToolUse auto-seal, and
+  `source-capture.py` the PostToolUse capture: it writes document-reading
+  MCP results verbatim to `cases/<id>/audit/source-<NNN>-….md` (case from
+  `cases/.active-case`, which `pipeline.py` maintains), seals them, and
+  returns an `outline.py` heading tree for a long one — the
+  structure-first reading borrowed from PageIndex. Fail-open: no capture
+  means the quote is not source-checked, never failed.
 
 Checks are deliberately fail-open where they cannot prove a negative — an
 SSO-gated URL is classified `gated` rather than passed or failed, and a

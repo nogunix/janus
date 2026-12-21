@@ -25,6 +25,12 @@ Unlike urlcheck.py this never fails open. Resolution is local,
 deterministic and offline — there is no air-gapped case where the answer
 is unknowable, so a broken link is always a real defect.
 
+A `#L<a>` or `#L<a>-L<b>` fragment is a line range, not a heading: it
+resolves when the target (of any type — a source capture, a .log) has
+at least `b` lines. Source captures (`audit/source-*.md`) are cited this
+way so a reader lands on the quoted lines, not the top of a 900-line
+document.
+
 Anchors are matched the way GitHub and VS Code generate them from
 headings (lowercase, punctuation dropped, spaces to hyphens, duplicates
 suffixed `-1`, `-2`), plus any explicit `<a id="…">` / `<a name="…">`.
@@ -43,6 +49,7 @@ LINK_RE = re.compile(r"!?\[(?P<text>[^\]]*)\]\(\s*(?P<target>[^)\s]+)")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(?P<title>.+?)\s*#*\s*$")
 EXPLICIT_ANCHOR_RE = re.compile(r"<a\s[^>]*\b(?:id|name)\s*=\s*[\"'](?P<id>[^\"']+)", re.I)
+LINE_RANGE_RE = re.compile(r"^L(?P<a>\d+)(?:-L?(?P<b>\d+))?$")
 EXTERNAL_RE = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.I)
 
 
@@ -140,6 +147,19 @@ def run(report_path):
             continue
         if not fragment:
             ok += 1
+            continue
+        rng = LINE_RANGE_RE.match(fragment)
+        if rng:
+            a, b = int(rng.group("a")), int(rng.group("b") or rng.group("a"))
+            with open(candidate, encoding="utf-8", errors="replace") as fh:
+                n_lines = sum(1 for _ in fh)
+            if 1 <= a <= b <= n_lines:
+                ok += 1
+            else:
+                problems.append(
+                    f"{where}: line range #{fragment} is outside "
+                    f"{rel.as_posix()} ({n_lines} lines)"
+                )
             continue
         if candidate not in anchor_cache:
             anchor_cache[candidate] = (

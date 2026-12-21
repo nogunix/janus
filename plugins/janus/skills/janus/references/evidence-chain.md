@@ -17,7 +17,9 @@ python3 <skill-dir>/scripts/chain.py seal cases/<id>     # seal new/changed file
 Sealing is mostly automatic: a PostToolUse hook
 (`hooks/evidence-chain.py`) seals every Write/Edit into the evidence
 set (`case.yaml`, `findings/*.md`, `results/*.md`, `audit/*`,
-`verdict.md`). The lead's explicit calls cover the rest:
+`verdict.md`), and `hooks/source-capture.py` seals each MCP source
+capture it writes to `audit/source-<NNN>-….md` (`references/source-capture.md`).
+The lead's explicit calls cover the rest:
 
 - **Step 6 (before synthesize)**: `verify` then `seal` — verify first;
   a FAIL means a sealed file changed outside tracked tools (e.g. a

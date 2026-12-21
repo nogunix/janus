@@ -117,6 +117,14 @@ the table's value as a guess.
 ## Rules
 
 - Write the file before SendMessage.
+- **Quote the capture, not your memory of the tool result.** Issue,
+  thread, patch and file reads are captured verbatim to
+  `cases/<id>/audit/source-<NNN>-<server>-<tool>.md` by a hook that
+  names the file after the call. Quote the comment, message or line a
+  finding rests on from that file, attributed to
+  `audit/source-<NNN>-….md#L<a>-L<b>`, and run `quotecheck.py` on your
+  findings file (stage contract item 6; format and outline-first
+  reading in `references/source-capture.md`).
 - **Read-only.** NEVER create, update, comment on, transition, assign,
   or watch a ticket — even if write tools (`executeWrite`,
   `executeDestructive`) happen to be advertised. Your restraint is the

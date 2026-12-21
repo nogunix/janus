@@ -72,6 +72,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "call_mcp_tool|mcp_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"./hooks/source-capture.py\" --host antigravity",
+            "timeout": 10
+          }
+        ]
       }
     ]
   }
