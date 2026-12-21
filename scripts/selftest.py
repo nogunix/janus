@@ -600,6 +600,19 @@ def test_outline():
           "outline: capture field markers are the top level, document headings nest under them")
     check(ol.estimate_tokens("abcd" * 10) == 10 and ol.estimate_tokens("根拠") == 2,
           "outline: token estimate is ASCII/4 plus one per non-ASCII char")
+    many = "<!-- hdr -->\n" + "".join(f"# S{i}\ntext {i}\n" for i in range(40))
+    nodes = ol.outline(many, max_nodes=40)
+    check(len(nodes) == 40 and nodes[-1]["title"].startswith("(… 2 more sections")
+          and nodes[-1]["end"] == 81 and nodes[1]["title"] == "S0",
+          "outline: siblings over the limit fold into one node instead of vanishing")
+    fenced = "# A\n````\n```\n# not a heading\n```\n````\n# B\n"
+    check([n["title"] for n in ol.outline(fenced)] == ["A", "B"],
+          "outline: a ``` line inside a ```` block does not close it")
+    link, qc = load("linkcheck"), load("quotecheck")
+    odd = "h\nfirst\u2028second\fthird\r\nlast\n"
+    check(ol.file_lines(odd) == link.file_lines(odd) == qc.file_lines(odd)
+          == ["h", "first\u2028second\fthird", "last"],
+          "outline/linkcheck/quotecheck: one line rule (\\n only), so #L citations agree")
 
 
 def test_source_capture_hook():
@@ -664,6 +677,24 @@ def test_source_capture_hook():
               "source-capture: a closed case is never captured into")
         rc, out = fire({"tool_name": "mcp__okp-mcp__get_document"})
         check(rc == 0, "source-capture: a malformed payload fails open")
+        (case / "case.yaml").write_text("id: C1\nstatus: in_progress\n")
+        real_next = cap.next_path
+        taken = case / "audit" / "source-003-okp-mcp-get_document.md"
+        taken.write_text("<!-- someone else -->\nx\n")
+        calls = []
+
+        def racing_next(audit, server, tool):
+            calls.append(1)
+            return taken if len(calls) == 1 else real_next(audit, server, tool)
+
+        cap.next_path = racing_next
+        try:
+            path, created = cap.capture(case, "okp-mcp", "get_document", {}, "# raced\n")
+        finally:
+            cap.next_path = real_next
+        check(created and path.name == "source-004-okp-mcp-get_document.md"
+              and taken.read_text().startswith("<!-- someone else"),
+              "source-capture: a filename taken by a parallel capture is retried, not lost or overwritten")
 
 
 def _test_quotecheck_findings(quotecheck):
@@ -702,6 +733,17 @@ def _test_quotecheck_findings(quotecheck):
                             capture_output=True, text=True)
         check(rc.returncode == 0 and "no source quotes" in rc.stdout,
               "quotecheck findings: the case-dir form checks every findings file")
+        f.write_text("### F1: t\n- **Detail**: d\n  > The operator blocks the\n"
+                     "  > update until an admin acks & waits.\n"
+                     "  > — audit/source-001-okp-mcp-get_document.md#L4-L5\n")
+        p1, _, _ = quotecheck.run(f, findings_mode=True)
+        (case / "results").mkdir()
+        report = case / "results" / "synthesis.md"
+        report.write_text("# R\n\n> The operator blocks the update until an admin acks & waits.\n"
+                          "> — [F1](../findings/doc-search.md#f1-t)\n")
+        p2, _, ok2 = quotecheck.run(report)
+        check(not p1 and not p2 and ok2 == 1,
+              "quotecheck: a wrapped finding quote passes against its capture and, reflowed, in the report")
 
 
 def test_urlcheck():

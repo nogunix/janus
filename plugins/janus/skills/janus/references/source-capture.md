@@ -3,7 +3,8 @@
 # Source capture — structure-first reading and source-checked quotes
 
 Read when a `janus source-capture:` note first appears after one of your
-MCP calls, or when `quotecheck.py` FAILs on your findings file.
+MCP calls (on Antigravity: the first document read of the run), or when
+`quotecheck.py` FAILs on your findings file.
 
 ## What the hook does
 
@@ -34,8 +35,15 @@ existing file.
 The hook finds the case through `cases/.active-case`, which
 `pipeline.py init` and `brief` write and `handoff` removes. No pointer
 (a session outside the pipeline), a pointer older than 24 h, or a closed
-case → no capture and no note. Capturing fails open: no note means no
-capture, and a claim without a capture keeps its Ref as before.
+case → no capture and no note. Capturing fails open: a claim without a
+capture keeps its Ref as before.
+
+**Antigravity**: the hook captures but cannot announce it (the host's
+PostToolUse output contract is unverified), so there is never a note.
+After a document read, Glob `cases/<id>/audit/source-*.md` — the newest
+file whose header names your server and tool is the capture — and build
+its outline yourself with `outline.py` (below). No such file → no
+capture.
 
 ## Reading: outline first, then the section
 
@@ -71,6 +79,7 @@ quotes in its finding, inside the Detail or right after it:
 - **Ref**: KCS 7112216 — https://access.redhat.com/articles/7112216
 ```
 
+- Quote only from a capture that exists. No capture → no source quote.
 - Copy the text from the capture, not from memory of the tool result.
   Whitespace and line breaks may differ; HTML entities may be decoded
   (`&amp;` → `&`); every other character must match.
@@ -99,3 +108,4 @@ as a relaunch.
 | Attribution to a capture that does not exist | FAIL (fabricated citation) |
 | A finding with no source quote | silent — quotes are optional |
 | A tool result that was not captured | not checked, never passed |
+| Line numbers | counted on `\n` only, as `Read` shows them (quotecheck, linkcheck and outline.py share the rule) |

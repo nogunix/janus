@@ -53,6 +53,17 @@ LINE_RANGE_RE = re.compile(r"^L(?P<a>\d+)(?:-L?(?P<b>\d+))?$")
 EXTERNAL_RE = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.I)
 
 
+def file_lines(text):
+    """Lines as `Read` numbers them: split on `\\n` only (a trailing `\\r`
+    dropped), so U+2028 or a form feed inside a line never shifts a
+    `#L<n>` citation. outline.py, quotecheck.py and linkcheck.py share
+    this rule; keep the three copies identical."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [l[:-1] if l.endswith("\r") else l for l in lines]
+
+
 def slug(title):
     """GitHub's heading-anchor algorithm, close enough to be checkable."""
     s = title.strip().lower()
@@ -151,8 +162,7 @@ def run(report_path):
         rng = LINE_RANGE_RE.match(fragment)
         if rng:
             a, b = int(rng.group("a")), int(rng.group("b") or rng.group("a"))
-            with open(candidate, encoding="utf-8", errors="replace") as fh:
-                n_lines = sum(1 for _ in fh)
+            n_lines = len(file_lines(candidate.read_text(encoding="utf-8", errors="replace")))
             if 1 <= a <= b <= n_lines:
                 ok += 1
             else:

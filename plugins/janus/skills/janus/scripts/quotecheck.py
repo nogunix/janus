@@ -84,8 +84,29 @@ def _is_capture(src):
     return src.startswith("audit/source-")
 
 
+QUOTE_MARKER = re.compile(r"(?m)^[ \t]*(?:>[ \t]?)+")
+
+
 def _comparable(text, src):
-    return _normalize(html.unescape(text) if _is_capture(src) else text)
+    if _is_capture(src):
+        text = html.unescape(text)
+    elif src.startswith("findings/"):
+        # A finding may itself quote its source as a blockquote. Its line
+        # breaks — and so its `>` markers — are not part of the quoted
+        # text, and synthesize may reflow it into the report.
+        text = QUOTE_MARKER.sub("", text)
+    return _normalize(text)
+
+
+def file_lines(text):
+    """Lines as `Read` numbers them: split on `\\n` only (a trailing `\\r`
+    dropped), so U+2028 or a form feed inside a line never shifts a
+    `#L<n>` citation. outline.py, quotecheck.py and linkcheck.py share
+    this rule; keep the three copies identical."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [l[:-1] if l.endswith("\r") else l for l in lines]
 
 
 def line_range(raw):
@@ -178,7 +199,7 @@ def run(report_path, findings_mode=False):
         if src not in sources:
             src_path = case_dir / src
             sources[src] = (
-                src_path.read_text(encoding="utf-8").splitlines()
+                file_lines(src_path.read_text(encoding="utf-8"))
                 if src_path.is_file()
                 else None
             )

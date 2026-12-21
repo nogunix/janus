@@ -23,7 +23,10 @@ flattened into readable markdown (a `<!-- field: … -->` marker line
 before each long text field) so a quote copied from the document text matches the capture
 verbatim, and the markers plus the document's own headings give
 outline.py a tree to navigate. The hook
-then returns `additionalContext` naming the file and, for a long
+then returns `additionalContext` (Claude Code only — Antigravity's
+PostToolUse output contract is unverified, so there the capture is
+written silently and the stage finds it by globbing `audit/source-*`)
+naming the file and, for a long
 document, its outline — the structure-first read PageIndex is built on:
 pick the section from the outline, Read only its line range, quote from
 it, cite `audit/source-<NNN>-….md#L<a>-L<b>`. quotecheck.py checks
@@ -260,7 +263,6 @@ def capture(case_dir, server, tool, args, body):
     found = existing_capture(audit, sha)
     if found:
         return found, False
-    path = next_path(audit, server, tool)
     arg_text = json.dumps(args, ensure_ascii=False, sort_keys=True)
     if len(arg_text) > 300:
         arg_text = arg_text[:300] + "…"
@@ -268,8 +270,21 @@ def capture(case_dir, server, tool, args, body):
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     header = (f"<!-- janus source capture | server={server} | tool={tool} | "
               f"args={arg_text} | captured_at={ts} | sha256={sha} -->\n")
-    with open(path, "x", encoding="utf-8") as f:
-        f.write(header + body + ("" if body.endswith("\n") else "\n"))
+    content = header + body + ("" if body.endswith("\n") else "\n")
+    for _ in range(50):
+        # Two parallel stages can pick the same next number; exclusive
+        # create makes the loser re-check for a duplicate and take the next.
+        path = next_path(audit, server, tool)
+        try:
+            with open(path, "x", encoding="utf-8") as f:
+                f.write(content)
+            break
+        except FileExistsError:
+            found = existing_capture(audit, sha)
+            if found:
+                return found, False
+    else:
+        return None, False
     try:
         import chain
 
@@ -289,7 +304,7 @@ def context_message(case_dir, path, created):
     text = path.read_text(encoding="utf-8")
     rel = path.relative_to(case_dir).as_posix()
     tokens = outline.estimate_tokens(text)
-    lines = len(text.splitlines())
+    lines = len(outline.file_lines(text))
     verb = "captured" if created else "already captured"
     msg = (f"janus source-capture: this result is {verb} verbatim at {rel} "
            f"({lines} lines, ~{tokens} tokens). Quote from that file and attribute "
@@ -317,7 +332,7 @@ def main():
         if not body.strip() or len(body) > MAX_CHARS:
             return
         path, created = capture(case_dir, *resolved, body)
-        if not is_agy:
+        if path is not None and not is_agy:
             json.dump({"hookSpecificOutput": {
                 "hookEventName": "PostToolUse",
                 "additionalContext": context_message(case_dir, path, created),

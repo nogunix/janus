@@ -30,8 +30,9 @@ Node sources, in order of trust:
 
 A preamble before the first node (for a capture, its header comment and
 short fields) becomes node 0000. `--max-nodes`
-thins the tree by dropping the deepest level until it fits (a parent's
-range already covers its dropped children). Token counts are an
+thins the tree by dropping the deepest level while a kept parent covers
+every dropped node; siblings still over the limit are folded into one
+`(… N more sections)` node, so every line stays on the map. Token counts are an
 estimate — ASCII chars / 4 plus one per non-ASCII char — good enough to
 decide whether a section is worth reading whole.
 
@@ -46,9 +47,20 @@ from pathlib import Path
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 FIELD_RE = re.compile(r"^<!-- field: (.+?) -->$")
 BOLD_RE = re.compile(r"^\*\*(.+?)\*\*\s*$")
-FENCE_RE = re.compile(r"^\s*(```|~~~)")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 WINDOW = 200
 DEFAULT_MAX_NODES = 60
+
+
+def file_lines(text):
+    """Lines as `Read` numbers them: split on `\\n` only (a trailing `\\r`
+    dropped), so U+2028 or a form feed inside a line never shifts a
+    `#L<n>` citation. outline.py, quotecheck.py and linkcheck.py share
+    this rule; keep the three copies identical."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [l[:-1] if l.endswith("\r") else l for l in lines]
 
 
 def estimate_tokens(text):
@@ -57,12 +69,18 @@ def estimate_tokens(text):
 
 
 def _headings(lines):
-    found, in_fence = [], False
+    found, fence = [], None  # fence: the opener's run, e.g. "````"
     for i, line in enumerate(lines, 1):
-        if FENCE_RE.match(line):
-            in_fence = not in_fence
+        m = FENCE_RE.match(line)
+        if fence is None and m:
+            fence = m.group(1)
             continue
-        if in_fence:
+        if fence is not None:
+            # CommonMark: only a run of the same character, at least as
+            # long as the opener, with nothing after it, closes the block.
+            s = line.strip()
+            if s and set(s) == {fence[0]} and len(s) >= len(fence):
+                fence = None
             continue
         f = FIELD_RE.match(line.strip())
         if f:
@@ -95,7 +113,7 @@ def outline(text, max_nodes=DEFAULT_MAX_NODES):
     `start`/`end` are 1-based inclusive line numbers covering the node's
     whole subtree (heading through the line before the next heading at
     the same or a shallower level)."""
-    lines = text.splitlines()
+    lines = file_lines(text)
     if not lines:
         return []
     heads = _headings(lines)
@@ -115,11 +133,27 @@ def outline(text, max_nodes=DEFAULT_MAX_NODES):
         nodes.append({"level": level, "title": title, "start": start,
                       "end": end, "tokens": estimate_tokens(body)})
 
-    levels = sorted({n["level"] for n in nodes})
-    while len(nodes) > max_nodes and len(levels) > 1:
-        deepest = levels.pop()
+    # Thin by dropping the deepest level, but only while every dropped node
+    # sits inside a kept one — otherwise the map would lose document lines.
+    while len(nodes) > max_nodes:
+        deepest = max(n["level"] for n in nodes)
+        kept = [n for n in nodes if n["level"] < deepest and n["level"] >= 0]
+        dropped = [n for n in nodes if n["level"] == deepest]
+        if not kept or not all(any(k["start"] <= d["start"] and d["end"] <= k["end"]
+                                   for k in kept) for d in dropped):
+            break
         nodes = [n for n in nodes if n["level"] != deepest]
-    nodes = nodes[:max_nodes] if len(nodes) > max_nodes else nodes
+    if len(nodes) > max_nodes:
+        # Still too many siblings: keep the first ones and fold the rest
+        # into one node, so every line stays reachable from the map.
+        rest = nodes[max_nodes - 1:]
+        nodes = nodes[:max_nodes - 1] + [{
+            "level": min(n["level"] for n in rest),
+            "title": f"(… {len(rest)} more sections; run outline.py with a larger --max-nodes)",
+            "start": rest[0]["start"],
+            "end": max(n["end"] for n in rest),
+            "tokens": estimate_tokens("\n".join(lines[rest[0]["start"] - 1:max(n["end"] for n in rest)])),
+        }]
     for i, n in enumerate(nodes):
         n["id"] = f"{i:04d}"
     return nodes
@@ -164,7 +198,7 @@ def main(argv):
     if as_json:
         print(json.dumps(nodes, ensure_ascii=False, indent=1))
     else:
-        print(render(nodes, len(text.splitlines()), estimate_tokens(text)))
+        print(render(nodes, len(file_lines(text)), estimate_tokens(text)))
     return 0
 
 

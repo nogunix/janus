@@ -27,6 +27,12 @@ Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`
   source-trace, github-trace, jira-trace and lore-trace point at it.
   SKILL.md was tightened in a few places to stay under Antigravity's
   24,000-byte body limit.
+- Hardening from review: report-mode quotecheck ignores a finding's own
+  blockquote markers, so a wrapped source quote can be reflowed into the
+  report. outline.py folds excess siblings instead of dropping them and
+  matches fence length. Captures retry on a filename collision. One
+  `\n`-only line rule is shared by outline, quotecheck and linkcheck.
+  On Antigravity, captures are written silently and found by Glob.
 
 ## 1.3.1 — 2026-12-14
 
