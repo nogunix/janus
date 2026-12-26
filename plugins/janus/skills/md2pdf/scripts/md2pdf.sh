@@ -15,7 +15,7 @@ Usage: md2pdf.sh INPUT.md [OUTPUT.pdf] [--engine auto|obsidian|pandoc] [options]
   obsidian options:  --vault NAME --page-size A4 --landscape --asset-root DIR
                      --margin default|minimal|none --scale 10-100 --include-name
 EOF
-  exit 1
+  exit "${1:-1}"
 }
 
 input=""
@@ -31,7 +31,7 @@ while [[ $# -gt 0 ]]; do
     --css) css="$2"; css_set=1; shift 2 ;;
     --vault|--page-size|--margin|--scale|--timeout|--asset-root) obs_args+=("$1" "$2"); shift 2 ;;
     --landscape|--include-name) obs_args+=("$1"); shift ;;
-    --help|-h) usage ;;
+    --help|-h) usage 0 ;;
     -*) echo "Unknown option: $1" >&2; usage ;;
     *)
       if [[ -z "$input" ]]; then input="$1"

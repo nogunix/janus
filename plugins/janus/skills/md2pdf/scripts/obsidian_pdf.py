@@ -40,8 +40,9 @@ IMG_MD = re.compile(r"(?<!\\)(!\[[^\]\n]*\]\()(<[^>\n]+>|(?:[^()\s]|\([^()\s]*\)
 # at `[` (never valid in an Obsidian link), so a run of unterminated `![[`
 # is scanned in linear time.
 IMG_WIKI = re.compile(r"(?<!\\)!\[\[([^\[\]|#\n]+)((?:[|#][^\[\]\n]*)?)\]\]")
-FENCE_RE = re.compile(r"^\s*(```|~~~)")
-CODE_SPAN_RE = re.compile(r"(`+)[^`]*?\1")
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# A code span may cross lines; DOTALL can over-protect, never under-protect.
+CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
 IMG_EXT = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".avif"}
 
 # One line, no backslashes: the CLI rewrites \n / \t inside values.
@@ -125,20 +126,30 @@ def stage_images(text, src_dir, dst_dir, asset_root, warnings):
     def prose(seg):
         return IMG_WIKI.sub(wiki, IMG_MD.sub(md, seg))
 
-    out, fence = [], False
-    for line in text.split("\n"):
-        if FENCE_RE.match(line):
-            fence = not fence
-            out.append(line)
-            continue
-        if fence:
-            out.append(line)
-            continue
+    def chunk(block):
         parts, last = [], 0
-        for m in CODE_SPAN_RE.finditer(line):
-            parts += [prose(line[last:m.start()]), m.group(0)]
+        for m in CODE_SPAN_RE.finditer(block):
+            parts += [prose(block[last:m.start()]), m.group(0)]
             last = m.end()
-        out.append("".join(parts) + prose(line[last:]))
+        return "".join(parts) + prose(block[last:])
+
+    out, buf, fence = [], [], None
+    for line in text.split("\n"):
+        m = FENCE_RE.match(line)
+        if fence is None and m:
+            out.append(chunk("\n".join(buf))) if buf else None
+            buf, fence = [], m.group(1)
+            out.append(line)
+        elif fence is not None:
+            out.append(line)
+            # Closes only on the same character, at least as long, nothing after.
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) \
+                    and not line.strip().lstrip(fence[0]):
+                fence = None
+        else:
+            buf.append(line)
+    if buf:
+        out.append(chunk("\n".join(buf)))
     return "\n".join(out)
 
 
