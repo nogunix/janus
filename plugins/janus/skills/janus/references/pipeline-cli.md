@@ -81,8 +81,12 @@ python3 <skill-dir>/scripts/obsidian_export.py cases/<id> --vault NAME|PATH [--f
 - `--pdf` renders `<id>.pdf` beside the note through the md2pdf skill's
   Obsidian engine (Obsidian running, CLI enabled, the vault open). The notes
   are exported even when the PDF step fails (exit 1).
-- `--vault` takes a path or a vault name registered in Obsidian's
-  `obsidian.json`.
+- `--vault` takes a vault name registered in Obsidian's `obsidian.json`, or
+  a path — only a value with a `/` or a leading `~` / `.` is read as a path,
+  so a bare name never lands in a same-named directory under the cwd.
+- A hypothesis marked REFUTED or RULED-OUT (inside or after the
+  `(Confidence: …)` group) gets a `failure` callout and is never the
+  `top_hypothesis`.
 
 ## Antigravity: `agy_pipeline_workflow.py`
 

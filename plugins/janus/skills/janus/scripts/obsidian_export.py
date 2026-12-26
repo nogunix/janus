@@ -58,12 +58,16 @@ LINE_FRAG_RE = re.compile(r"^L(\d+)(?:-L(\d+))?$")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(?P<title>.+?)\s*#*\s*$")
 HYP_RE = re.compile(r"^(#{2,4})\s+(?P<id>H\d+[a-z]?)\s*[:.\-—]\s*(?P<title>.*)$")
-CONF_RE = re.compile(r"\(\s*Confidence\s*[:：]?\s*(?P<level>HIGH|MEDIUM|LOW)(?P<rest>[^)]*)\)\s*$", re.I)
+CONF_RE = re.compile(r"\(\s*Confidence\s*[:：]?\s*(?P<level>HIGH|MEDIUM|LOW)(?P<rest>[^)]*)\)", re.I)
 ROW_RE = re.compile(r"^\s*\|(.*)\|\s*$")
 SEP_RE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
 TALLY_RE = re.compile(r"\b([A-Z]+)\s*:\s*(\d+)")
 # Obsidian's stripHeadingForLink: characters a link subpath cannot carry.
 LINK_UNSAFE_RE = re.compile(r"([:#|^\\\r\n]|%%|\[\[|\]\])")
+# synthesize ranks rejected hypotheses "as REFUTED/RULED-OUT", in or out of
+# the (Confidence: …) group.
+REJECTED_RE = re.compile(r"\b(REFUTED|RULED[- ]OUT)\b", re.I)
+REJECTED_TAIL_RE = re.compile(r"\s*[—–-]*\s*\b(REFUTED|RULED[- ]OUT)\b\s*$", re.I)
 CALLOUT_FOR = {"HIGH": "success", "MEDIUM": "warning", "LOW": "question"}
 COPY_MAX_BYTES = 5 * 1024 * 1024
 SKIP_DIRS = {"artifacts"}  # vmcores, coredumps: never copied into a vault
@@ -127,9 +131,9 @@ def hypotheses(lines):
         c = CONF_RE.search(m.group("title"))
         out.append({
             "id": m.group("id"),
-            "title": CONF_RE.sub("", m.group("title")).strip(),
+            "title": REJECTED_TAIL_RE.sub("", CONF_RE.sub("", m.group("title"))).strip(),
             "confidence": c.group("level").upper() if c else None,
-            "ruled_out": bool(c and "RULED" in c.group("rest").upper()),
+            "ruled_out": bool(REJECTED_RE.search(m.group("title"))),
         })
     return out
 
@@ -330,11 +334,12 @@ def add_callouts(lines, meta):
         if hm:
             c = CONF_RE.search(hm.group("title"))
             out.append(line)
-            if c:
-                level = c.group("level").upper()
-                ruled = "RULED" in c.group("rest").upper()
-                kind = "failure" if ruled else CALLOUT_FOR[level]
-                title = f"Confidence: {level}" + (" — RULED-OUT" if ruled else "")
+            rej = REJECTED_RE.search(hm.group("title"))
+            if c or rej:
+                level = c.group("level").upper() if c else None
+                kind = "failure" if rej else CALLOUT_FOR[level]
+                title = " — ".join(x for x in (level and f"Confidence: {level}",
+                                               rej and rej.group(1).upper().replace(" ", "-")) if x)
                 # The blank line after matters: a bare line right below a
                 # callout would be pulled into it (lazy continuation).
                 out += ["", f"> [!{kind}] {title}", ""]
@@ -369,10 +374,17 @@ def obsidian_config_dir():
 
 
 def resolve_vault(arg):
-    """A vault path, or a vault name registered in obsidian.json."""
-    p = Path(arg).expanduser()
-    if p.is_dir():
-        return p.resolve()
+    """A vault path, or a vault name registered in obsidian.json.
+
+    Only a value that looks like a path (has a separator, or starts with
+    `~` or `.`) is taken as one, so a bare name never resolves to a
+    same-named directory in the cwd.
+    """
+    if os.sep in arg or "/" in arg or arg.startswith(("~", ".")):
+        p = Path(arg).expanduser()
+        if p.is_dir():
+            return p.resolve()
+        raise SystemExit(f"obsidian_export: no such vault directory: {arg}")
     try:
         vaults = json.loads((obsidian_config_dir() / "obsidian.json").read_text())["vaults"]
     except (OSError, ValueError, KeyError):

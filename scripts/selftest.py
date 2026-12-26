@@ -14,6 +14,7 @@ no MCP servers; stdlib-only, like validate.py. Exit 1 on any failure.
 """
 
 import errno
+import os
 import importlib.util
 import json
 import subprocess
@@ -2883,6 +2884,7 @@ def test_obsidian_export():
             "- [docs] [F1](../findings/doc-search.md#f1-fix-in-41841-kernel-3-see-kcs) — shows it\n\n"
             "> exact words\n> — [F1](../findings/doc-search.md#f1-fix-in-41841-kernel-3-see-kcs)\n\n"
             "### H2: Config (Confidence: LOW — RULED-OUT)\n\n"
+            "### H0: Driver (Confidence: HIGH) — REFUTED\n\n"
             "```\n[ignored](../findings/nope.md#x)\n```\n[core](../artifacts/vmcore) [gone](../findings/doc-search.md#nope)\n")
         out, copied, warns = ox.export(case, vault)
         text = out.read_text()
@@ -2895,7 +2897,8 @@ def test_obsidian_export():
         check("(findings/doc-search.md#F1%20Fix%20in%204.18.41%20kernel%203%20%28see%20KCS%29)" in text,
               "obsidian_export: a GitHub slug becomes the heading text in Obsidian's link-safe, encoded form")
         check("> [!success] Confidence: HIGH\n\n**Evidence:**" in text
-              and "> [!failure] Confidence: LOW — RULED-OUT" in text,
+              and "> [!failure] Confidence: LOW — RULED-OUT" in text
+              and "> [!failure] Confidence: HIGH — REFUTED" in text,
               "obsidian_export: hypothesis confidence callouts, blank line so the next paragraph stays outside")
         check("> [!summary]\n> It is the kernel." in text and "> [!warning] Gaps\n> no lab" in text
               and "> [!quote] Quote — F1\n> exact words" in text,
@@ -2913,6 +2916,21 @@ def test_obsidian_export():
               "obsidian_export: a cited capture is copied; its line range moves into the link text")
         check((case / "results" / "synthesis.md").read_text().count("[!") == 0,
               "obsidian_export: the gated report is never modified")
+        hyps = ox.hypotheses(["### H1: Driver (Confidence: HIGH — REFUTED)", "### H2: Fw (Confidence: MEDIUM)"])
+        check([h["ruled_out"] for h in hyps] == [True, False] and hyps[0]["title"] == "Driver",
+              "obsidian_export: REFUTED counts as rejected, so it is never the top hypothesis")
+        cwd = os.getcwd()
+        try:
+            os.chdir(td)  # td has a `vault/` directory: a bare name must not resolve to it
+            try:
+                ox.resolve_vault("vault")
+                bare_ok = False
+            except SystemExit:
+                bare_ok = True
+            check(bare_ok and ox.resolve_vault("./vault") == vault.resolve(),
+                  "obsidian_export: a bare --vault is a registered name, never a same-named cwd directory")
+        finally:
+            os.chdir(cwd)
 
 
 def main():
