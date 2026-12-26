@@ -2934,6 +2934,85 @@ def test_obsidian_export():
             os.chdir(cwd)
 
 
+def test_md2pdf_staging():
+    """md2pdf obsidian_pdf.py: what is staged into the vault, and what is never touched."""
+    import shutil
+    import socket
+    import time
+    op = load("obsidian_pdf", PLUGIN / "skills/md2pdf/scripts")
+    with tempfile.TemporaryDirectory() as td:
+        src, outside = Path(td) / "doc", Path(td) / "outside"
+        src.mkdir()
+        outside.mkdir()
+        for name in ("p.png", "plot(1).png"):
+            (src / name).write_bytes(b"\x89PNG")
+        (outside / "secret.png").write_bytes(b"\x89PNG")
+
+        def staged(text):
+            dst = Path(tempfile.mkdtemp(dir=td))
+            warns = []
+            return op.stage_images(text, str(src), str(dst), str(src), warns), warns
+
+        cases = {
+            "plain image": ("![x](p.png)\n", True),
+            "balanced parens": ("![x](plot(1).png)\n", True),
+            "wiki embed": ("![[p.png|100]]\n", True),
+            "escaped": ("\\![x](p.png)\n", False),
+            "code span across lines": ("`a\n![x](p.png)` b\n", False),
+            "fence closed only by a fence as long": ("````\n```\n![x](p.png)\n````\n", False),
+            "top-level indented code": ("para\n\n    ![x](p.png)\n", False),
+            "list continuation is prose": ("- item\n\n    ![x](p.png)\n", True),
+            "indented code inside a list item": ("- Example:\n\n      ![x](p.png)\n", False),
+            "fence inside a list item": ("- a\n\n  ```\n  ![x](p.png)\n  ```\n", False),
+            "nested list code": ("- a\n  - b\n\n        ![x](p.png)\n", False),
+            "paragraph after the list": ("- a\n\npara ![x](p.png)\n", True),
+        }
+        wrong = [k for k, (t, want) in cases.items() if ("assets/" in staged(t)[0]) != want]
+        check(not wrong, f"md2pdf staging: images rewritten only outside code ({wrong or 'all cases'})")
+        text, warns = staged("![s](../outside/secret.png)\n")
+        check("assets/" not in text and any("asset-root" in w for w in warns),
+              "md2pdf staging: an image outside --asset-root is not copied into the vault")
+
+        (src / "d").mkdir()
+        os.symlink(str(outside), str(src / "evil"))
+        os.symlink(str(outside / "secret.png"), str(src / "d" / "h.png"))
+        blocked = []
+        for rel in ("evil/secret.png", "d/h.png"):
+            try:
+                os.close(op.open_under(str(src), rel))
+            except OSError:
+                blocked.append(rel)
+        check(len(blocked) == 2, "md2pdf staging: open_under follows no symlink in any path component")
+
+        blk = "".join("x" + "`" * i + " y " for i in range(1, 801))
+        t0 = time.time()
+        op.code_spans(blk)
+        check(time.time() - t0 < 0.5, "md2pdf staging: unmatched backtick runs are paired in linear time")
+
+        vault = Path(td) / "vault"
+        vault.mkdir()
+        host = socket.gethostname()
+
+        def scratch(name, owner=None, age=0):
+            d = vault / name
+            d.mkdir()
+            if owner is not None:
+                owner.setdefault("started", time.time() - age)
+                (d / op.OWNER_FILE).write_text(json.dumps(owner))
+
+        scratch("_md2pdf-personal-notes")
+        scratch("_md2pdf-aaaaaaaa")
+        scratch("_md2pdf-bbbbbbbb", {"tool": "md2pdf", "pid": os.getpid(), "host": host}, 9999)
+        scratch("_md2pdf-cccccccc", {"tool": "md2pdf", "pid": 2 ** 22 + 1, "host": host}, 9999)
+        scratch("_md2pdf-dddddddd", {"tool": "md2pdf", "pid": 2 ** 22 + 1, "host": host}, 10)
+        scratch("_md2pdf-eeeeeeee", {"tool": "md2pdf", "pid": 1, "host": "elsewhere"}, 9999)
+        op.sweep_stale(str(vault))
+        left = sorted(p.name for p in vault.iterdir())
+        check(left == ["_md2pdf-aaaaaaaa", "_md2pdf-bbbbbbbb", "_md2pdf-dddddddd",
+                       "_md2pdf-eeeeeeee", "_md2pdf-personal-notes"],
+              "md2pdf staging: the sweep removes only an owned, old scratch folder whose process is gone")
+
+
 def main():
     test_chain()
     test_lock()
@@ -2962,6 +3041,7 @@ def main():
     test_jpfont()
     test_pipeline()
     test_obsidian_export()
+    test_md2pdf_staging()
     test_validate_progressive_disclosure()
     if failures:
         print(f"{len(failures)} self-test(s) failed")

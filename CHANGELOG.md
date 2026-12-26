@@ -2,6 +2,19 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.6.1 — 2026-12-26
+
+- md2pdf (Obsidian engine): code inside a list item is no longer staged.
+  Indentation is now measured from the enclosing list item's content
+  column (CommonMark), so `- Example:` followed by a 6-space indented
+  block, or a fence indented under an item, is left as code, while a
+  4-space continuation paragraph of the item still has its images staged.
+  Tabs expand to 4-column stops. Follow-up to the last CodeRabbit note on
+  PR #41.
+- New `test_md2pdf_staging` covers the staging rules (code detection,
+  `--asset-root`, symlink-safe open, linear code-span pairing, ownership
+  checks before the scratch sweep).
+
 ## 1.6.0 — 2026-12-26
 
 - **Obsidian export.** New `scripts/obsidian_export.py cases/<id> --vault
