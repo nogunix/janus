@@ -32,7 +32,7 @@ push and PR; `validate.py`'s `validate_dual_host_sync()` covers the
 `test_prosecheck`, `test_reportlint`, `test_sendback`, `test_gates`,
 `test_findings`, `test_gslides`, `test_jpfont`, `test_close`,
 `test_mcp_boundary_hook`, `test_pipeline`, `test_obsidian_export`,
-`test_md2pdf_staging` and
+`test_md2pdf_staging`, `test_ope_pdf` and
 `test_validate_progressive_disclosure`. To run one in isolation:
 
 ```bash

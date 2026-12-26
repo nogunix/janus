@@ -2,6 +2,25 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.7.0 — 2026-12-26
+
+- **md2pdf: headless Obsidian-syntax PDFs through ope.** New engine
+  `--engine ope` (`scripts/ope_pdf.py`) renders with
+  [obsidian-pdf-exporter](https://github.com/Spenhouet/obsidian-pdf-exporter)
+  (MIT, optional, user-installed): callouts, highlights, wikilinks, embeds
+  and mermaid (drawn in-process, no Node or browser), with no Obsidian
+  app. `auto` is now **ope → pandoc** and never starts Obsidian;
+  `--engine obsidian` stays for a pixel-exact Obsidian rendering. ope
+  exports a folder, so the file is staged as its root note (same image
+  staging rules), a single leading H1 becomes `--title`, and the PDF goes
+  through a run-unique temp file. On macOS ope's own Python is run with
+  `DYLD_FALLBACK_LIBRARY_PATH` set to the Homebrew lib dirs, because SIP
+  strips `DYLD_*` from the `/bin/sh` launcher and WeasyPrint then cannot
+  load Pango. New `test_ope_pdf` (offline, fake ope).
+- `obsidian_export.py --pdf` goes through md2pdf `auto` (new
+  `--pdf-engine auto|ope|pandoc|obsidian`), so exporting a case with a PDF
+  no longer needs the Obsidian app.
+
 ## 1.6.1 — 2026-12-26
 
 - md2pdf (Obsidian engine): code inside a list item is no longer staged.

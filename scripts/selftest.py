@@ -3013,6 +3013,80 @@ def test_md2pdf_staging():
               "md2pdf staging: the sweep removes only an owned, old scratch folder whose process is gone")
 
 
+def test_ope_pdf():
+    """md2pdf ope_pdf.py: ope discovery, macOS loader path, staging, exit codes (fake ope, offline)."""
+    op = load("ope_pdf", PLUGIN / "skills/md2pdf/scripts")
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        venv = td / "venv" / "bin"
+        venv.mkdir(parents=True)
+        (venv / "python").write_text("#!/bin/sh\n")
+        (venv / "python").chmod(0o755)
+        tramp = venv / "ope"
+        q3 = "'" * 3
+        tramp.write_text("#!/bin/sh\n" + q3 + "exec' \"$(dirname -- \"$(realpath -- \"$0\")\")\"/'python' \"$0\" \"$@\"\n' " + q3 + "\n")
+        cmd = op.ope_command(which=lambda _: str(tramp))
+        check(cmd[:2] == [str((venv / "python").resolve()), "-c"],
+              "ope_pdf: the sh trampoline is bypassed for ope's own Python (SIP strips DYLD_* from /bin/sh)")
+        envsh = td / "ope-env"
+        envsh.write_text("#!/usr/bin/env python3\n")
+        check(op.ope_command(which=lambda _: str(envsh)) == [str(envsh)],
+              "ope_pdf: an env-shebang launcher is run as is")
+        try:
+            op.ope_command(which=lambda _: None)
+            missing = False
+        except op.Unavailable:
+            missing = True
+        check(missing, "ope_pdf: no ope on PATH is 'unavailable'")
+        env = op.ope_env({"DYLD_FALLBACK_LIBRARY_PATH": "/x"}, "darwin", lambda d: d == "/opt/homebrew/lib")
+        check(env["DYLD_FALLBACK_LIBRARY_PATH"] == "/x:/opt/homebrew/lib"
+              and "DYLD_FALLBACK_LIBRARY_PATH" not in op.ope_env({}, "linux"),
+              "ope_pdf: Homebrew lib dirs join DYLD_FALLBACK_LIBRARY_PATH on macOS only")
+        title, body = op.split_title("---\na: 1\n---\n# Report — c1\n\n## S\n```\n# not\n```\n")
+        check(title == "Report — c1" and body == "---\na: 1\n---\n## S\n```\n# not\n```\n",
+              "ope_pdf: a single H1 (outside code, after frontmatter) becomes the title")
+        check(op.split_title("# A\n# B\n")[0] is None, "ope_pdf: two H1s stay in the body")
+
+        # Full run against a fake `ope` that records its arguments and writes a PDF.
+        bindir = td / "bin"
+        bindir.mkdir()
+        log = td / "args.txt"
+        fake = bindir / "ope"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f"echo \"$@\" >> '{log}'\n"
+            "[ \"$1\" = version ] && { echo 'obsidian-pdf-exporter 0.0'; exit 0; }\n"
+            "root=$2; out=$4\n"
+            f"cp \"$root\"/*.md '{td}/staged.md'; ls \"$root\"/assets > '{td}/assets.txt' 2>/dev/null\n"
+            "echo '  23 links to 3 targets outside the PDF kept as text'\n"
+            "printf '%%PDF-1.7 fake' > \"$out\"\n")
+        fake.chmod(0o755)
+        doc = td / "doc"
+        doc.mkdir()
+        (doc / "p.png").write_bytes(b"\x89PNG")
+        (doc / "r.md").write_text("# My report\n\n![p](p.png)\n\n    ![code](p.png)\n")
+        out = td / "out" / "r.pdf"
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{bindir}{os.pathsep}{old_path}"
+        try:
+            rc = op.main([str(doc / "r.md"), str(out), "--no-toc"])
+        finally:
+            os.environ["PATH"] = old_path
+        args = log.read_text().splitlines()[-1]
+        staged = (td / "staged.md").read_text()
+        check(rc == 0 and out.read_bytes().startswith(b"%PDF") and not list(out.parent.glob(".*.tmp.pdf")),
+              "ope_pdf: the run-unique temp PDF is moved onto OUTPUT")
+        check("--title My report" in args and "--no-toc" in args and staged.startswith("![p](<assets/001-p.png>)")
+              and "    ![code](p.png)" in staged and (td / "assets.txt").read_text().strip() == "001-p.png",
+              "ope_pdf: the note is staged as the folder's root note, H1 → --title, images via stage_images")
+        os.environ["PATH"] = str(td / "nowhere")
+        try:
+            rc3 = op.main([str(doc / "r.md"), str(td / "x.pdf")])
+        finally:
+            os.environ["PATH"] = old_path
+        check(rc3 == op.UNAVAILABLE == 3, "ope_pdf: exit 3 when ope is missing, so md2pdf auto falls back to pandoc")
+
+
 def main():
     test_chain()
     test_lock()
@@ -3042,6 +3116,7 @@ def main():
     test_pipeline()
     test_obsidian_export()
     test_md2pdf_staging()
+    test_ope_pdf()
     test_validate_progressive_disclosure()
     if failures:
         print(f"{len(failures)} self-test(s) failed")
