@@ -31,7 +31,7 @@ Two engines:
 - obsidian engine: Obsidian 1.12+ desktop **running**, with
   Settings > General > Advanced > Command line interface turned on, so that
   `obsidian` is on PATH. Check: `scripts/obsidian_pdf.py --check x` prints the
-  vault path (exit 2 = unavailable).
+  vault path (exit 3 = unavailable).
 - pandoc engine: `pandoc` and `weasyprint` (brew / apt / pip).
   Check: `pandoc --version && weasyprint --version`
 
@@ -47,12 +47,16 @@ scripts/md2pdf.sh INPUT.md OUTPUT.pdf --engine obsidian     # obsidian or fail
 scripts/md2pdf.sh INPUT.md OUTPUT.pdf --engine pandoc [--css FILE]
 ```
 
-`auto` falls back to pandoc only when Obsidian is unavailable (exit 2 from
-`obsidian_pdf.py`, with the reason on stderr); an export that Obsidian
-attempts and fails is an error, not a silent fallback. Tell the user which
+`auto` falls back to pandoc only when Obsidian is unavailable (exit 3 from
+`obsidian_pdf.py`, with the reason on stderr, before any export request);
+a bad option, or any failure once the export request was sent (error,
+timeout), is an error, not a fallback. An explicit `--css` makes `auto`
+use pandoc; with `--engine obsidian` it is an error. Tell the user which
 engine produced the PDF.
 
-Obsidian options: `--vault NAME` (default: the active vault; an unknown name exits 2),
+Obsidian options: `--vault NAME` (default: the active vault; an unknown name exits 3),
+`--asset-root DIR` (only images under it are copied; default: the input's
+directory),
 `--page-size A4` (default A4), `--landscape`, `--margin default|minimal|none`,
 `--scale 10-100`, `--include-name` (print the file name as a title; off by
 default because reports carry their own H1).
@@ -69,14 +73,16 @@ Open the PDF and check:
 Obsidian renders only files inside a vault, and its CLI has no PDF command —
 "Export to PDF" opens a modal plus a native save dialog. `obsidian_pdf.py`:
 
-1. copies INPUT.md into a scratch folder `_md2pdf-<random>/` at the vault root,
-   copying relatively-linked images (`![](rel)` and `![[rel]]`) into
-   `assets/` and rewriting those links;
-2. runs `obsidian eval`: opens the note in a background tab, captures the
-   export modal instance without showing it, and calls its `printToPdf()`
-   with a preset filepath (no dialog, no auto-open);
-3. deletes the scratch folder, and treats the PDF on disk as the success
-   signal (Obsidian's export reports its own failures only as a notice).
+1. removes scratch folders older than 10 minutes that an interrupted run
+   left, then copies INPUT.md into a new `_md2pdf-<random>/` at the vault
+   root, copying relatively-linked images (`![](rel)` and `![[rel]]`, not
+   inside code) under `--asset-root` into `assets/` and rewriting those links;
+2. runs `obsidian eval` pinned to that vault: opens the note in a background
+   tab, captures the export modal instance without showing it, and calls its
+   `printToPdf()` with a run-unique temp filepath (no dialog, no auto-open);
+3. moves the temp PDF onto OUTPUT (atomic replace; this run's file is the
+   success signal, since Obsidian reports its own failures only as a notice)
+   and deletes the scratch folder, warning on stderr if it could not.
 
 The scratch folder exists for seconds, but sync plugins (Obsidian Sync, git)
 can still see it — prefer a dedicated vault via `--vault` for this.
@@ -99,7 +105,7 @@ obsidian engine, style with the vault's theme or a CSS snippet instead
 
 ## Gotchas
 1. **Obsidian CLI disabled / app not running.** `auto` silently uses pandoc;
-   `--engine obsidian` exits 2 with the reason. The user enables the CLI in
+   `--engine obsidian` exits 3 with the reason. The user enables the CLI in
    Settings > General > Advanced and keeps Obsidian open.
 2. **Chinese glyphs instead of Japanese (pandoc).** weasyprint picks the first
    CJK font it finds. The CSS font-family order matters — `Hiragino Kaku
@@ -116,5 +122,5 @@ obsidian engine, style with the vault's theme or a CSS snippet instead
 
 ## Files
 - `scripts/md2pdf.sh` — CLI wrapper: `md2pdf.sh INPUT.md [OUTPUT.pdf] [--engine auto|obsidian|pandoc] [options]`
-- `scripts/obsidian_pdf.py` — obsidian engine (stdlib only; exit 2 = Obsidian unavailable)
+- `scripts/obsidian_pdf.py` — obsidian engine (stdlib only; exit 3 = Obsidian unavailable)
 - `css/default.css` — pandoc-engine stylesheet with Japanese font support

@@ -12,7 +12,16 @@ Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`
   matches Obsidian's reading view — vault theme, CSS snippets, callouts,
   native mermaid. `md2pdf.sh --engine auto|obsidian|pandoc`; `auto` (the
   default) falls back to pandoc + weasyprint only when Obsidian or its
-  CLI is unavailable (exit 2), never on a failed export.
+  CLI is unavailable before any export request (exit 3), never on a bad
+  option or once the export was sent (error or timeout → exit 1).
+- Review hardening: an explicit `--css` selects pandoc under `auto` (an
+  error with `--engine obsidian`); only images under `--asset-root`
+  (default: the input's directory) are copied into the vault, never ones
+  inside code or escaped, and `plot(1).png` parses; the wiki-image regex is
+  linear; the export eval is pinned to the vault found at preflight;
+  Obsidian writes a run-unique temp file that is atomically moved onto the
+  output; a scratch folder that could not be removed is reported, and
+  ones older than 10 minutes are swept on the next run.
 
 ## 1.4.0 — 2026-12-21
 

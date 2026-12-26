@@ -15,7 +15,9 @@ non-interactively through `obsidian eval`:
   3. remove the scratch folder.
 
 Stdlib only. Exit 0 and print OUTPUT on success; exit 2 when Obsidian or
-its CLI is unavailable (callers may fall back to pandoc); exit 1 otherwise.
+its CLI is unavailable before any export was attempted (callers may fall
+back to pandoc); exit 1 for every other failure, including one after the
+export request was sent (its outcome is unknown, so no fallback).
 """
 import argparse
 import json
@@ -28,10 +30,18 @@ import time
 import urllib.parse
 import uuid
 
-UNAVAILABLE = 2
+UNAVAILABLE = 3  # not 2: argparse uses 2 for a usage error
 MARGINS = {"default": 0, "none": 1, "minimal": 2}
-IMG_MD = re.compile(r"(!\[[^\]]*\]\()(<[^>]+>|[^)\s]+)((?:\s+\"[^\"]*\")?\))")
-IMG_WIKI = re.compile(r"!\[\[([^\]|#]+)([^\]]*)\]\]")
+SCRATCH_PREFIX = "_md2pdf-"
+STALE_SCRATCH_S = 600
+# Bare destinations may hold one level of balanced parentheses: plot(1).png
+IMG_MD = re.compile(r"(?<!\\)(!\[[^\]\n]*\]\()(<[^>\n]+>|(?:[^()\s]|\([^()\s]*\))+)((?:\s+\"[^\"\n]*\")?\))")
+# Non-overlapping groups (the second must start with | or #) that also stop
+# at `[` (never valid in an Obsidian link), so a run of unterminated `![[`
+# is scanned in linear time.
+IMG_WIKI = re.compile(r"(?<!\\)!\[\[([^\[\]|#\n]+)((?:[|#][^\[\]\n]*)?)\]\]")
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
+CODE_SPAN_RE = re.compile(r"(`+)[^`]*?\1")
 IMG_EXT = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".avif"}
 
 # One line, no backslashes: the CLI rewrites \n / \t inside values.
@@ -78,13 +88,22 @@ class Unavailable(Exception):
     pass
 
 
-def stage_images(text, src_dir, dst_dir):
-    """Copy relatively-linked images next to the staged note; rewrite links."""
+def stage_images(text, src_dir, dst_dir, asset_root, warnings):
+    """Copy relatively-linked images next to the staged note; rewrite links.
+
+    Only images under asset_root are copied: the vault may be synced, so a
+    document must not be able to pull arbitrary readable files into it.
+    Code blocks, code spans and escaped `\\![` are left untouched.
+    """
     n = [0]
+    root = os.path.realpath(asset_root)
 
     def copy(rel):
-        path = os.path.normpath(os.path.join(src_dir, urllib.parse.unquote(rel)))
+        path = os.path.realpath(os.path.join(src_dir, urllib.parse.unquote(rel)))
         if not os.path.isfile(path) or os.path.splitext(path)[1].lower() not in IMG_EXT:
+            return None
+        if os.path.commonpath([root, path]) != root:
+            warnings.append(f"image outside --asset-root not copied: {rel}")
             return None
         n[0] += 1
         name = f"{n[0]:03d}-{os.path.basename(path)}"
@@ -103,7 +122,37 @@ def stage_images(text, src_dir, dst_dir):
         new = copy(m.group(1).strip())
         return m.group(0) if new is None else f"![[{new}{m.group(2)}]]"
 
-    return IMG_WIKI.sub(wiki, IMG_MD.sub(md, text))
+    def prose(seg):
+        return IMG_WIKI.sub(wiki, IMG_MD.sub(md, seg))
+
+    out, fence = [], False
+    for line in text.split("\n"):
+        if FENCE_RE.match(line):
+            fence = not fence
+            out.append(line)
+            continue
+        if fence:
+            out.append(line)
+            continue
+        parts, last = [], 0
+        for m in CODE_SPAN_RE.finditer(line):
+            parts += [prose(line[last:m.start()]), m.group(0)]
+            last = m.end()
+        out.append("".join(parts) + prose(line[last:]))
+    return "\n".join(out)
+
+
+def sweep_stale(vault_path):
+    """Remove scratch folders an interrupted earlier run left behind."""
+    now = time.time()
+    for entry in os.scandir(vault_path):
+        if entry.is_dir() and entry.name.startswith(SCRATCH_PREFIX):
+            try:
+                if now - entry.stat().st_mtime > STALE_SCRATCH_S:
+                    shutil.rmtree(entry.path)
+                    print(f"md2pdf: removed stale scratch folder {entry.path}", file=sys.stderr)
+            except OSError as e:
+                print(f"md2pdf: cannot remove stale scratch folder {entry.path}: {e}", file=sys.stderr)
 
 
 def main():
@@ -116,6 +165,7 @@ def main():
     ap.add_argument("--margin", default="default", choices=sorted(MARGINS))
     ap.add_argument("--scale", type=int, default=100, help="downscale percent, 10-100")
     ap.add_argument("--include-name", action="store_true", help="print the file name as a title")
+    ap.add_argument("--asset-root", help="only images under this directory are copied (default: the input's directory)")
     ap.add_argument("--timeout", type=int, default=180)
     ap.add_argument("--check", action="store_true", help="only test that Obsidian + CLI are usable")
     a = ap.parse_args()
@@ -130,6 +180,7 @@ def main():
             raise Unavailable(f'CLI answered from vault "{name}", not "{a.vault}"')
         if not os.path.isdir(vault_path):
             raise Unavailable(f"vault path not available: {vault_path}")
+        vault = a.vault or name  # pin every later call to this vault
         if a.check:
             print(vault_path)
             return 0
@@ -143,19 +194,29 @@ def main():
         return 1
     out = os.path.abspath(a.output or os.path.splitext(src)[0] + ".pdf")
     os.makedirs(os.path.dirname(out), exist_ok=True)
+    # Obsidian writes to a name only this run uses; the file appearing there
+    # is attributable to this export, and the final path is replaced atomically.
+    run_id = uuid.uuid4().hex[:8]
+    tmp_out = os.path.join(os.path.dirname(out), f".{os.path.basename(out)}.{run_id}.tmp")
 
-    scratch_rel = f"_md2pdf-{uuid.uuid4().hex[:8]}"
+    sweep_stale(vault_path)
+    scratch_rel = f"{SCRATCH_PREFIX}{run_id}"
     scratch = os.path.join(vault_path, scratch_rel)
     os.makedirs(scratch)
+    warnings = []
+    rc = 1
     try:
         with open(src, encoding="utf-8") as fh:
-            text = stage_images(fh.read(), os.path.dirname(src), scratch)
+            text = stage_images(fh.read(), os.path.dirname(src), scratch,
+                                a.asset_root or os.path.dirname(src), warnings)
+        for w in warnings:
+            print(f"md2pdf: {w}", file=sys.stderr)
         note = os.path.join(scratch, os.path.basename(src))
         with open(note, "w", encoding="utf-8") as fh:
             fh.write(text)
 
         opts = {
-            "filepath": out,
+            "filepath": tmp_out,
             "includeName": a.include_name,
             "pageSize": a.page_size,
             "landscape": a.landscape,
@@ -167,26 +228,38 @@ def main():
             opts["margins"] = {"top": 0, "left": 0, "bottom": 0, "right": 0}
         args = urllib.parse.quote(json.dumps({"note": f"{scratch_rel}/{os.path.basename(src)}", "opts": opts}), safe="")
 
-        before = os.path.getmtime(out) if os.path.exists(out) else None
+        # From here on the request has been sent: any failure is an export
+        # error (exit 1), never "unavailable", so the wrapper does not start
+        # a second renderer while the first may still be running.
         try:
-            res = cli(["eval", "code=" + JS.replace("__ARGS__", args)], a.vault, a.timeout)
+            res = cli(["eval", "code=" + JS.replace("__ARGS__", args)], vault, a.timeout)
         except Unavailable as e:
-            print(f"md2pdf: Obsidian unavailable: {e}", file=sys.stderr)
-            return UNAVAILABLE
+            print(f"md2pdf: Obsidian export failed: {e}", file=sys.stderr)
+            return 1
         if res.strip() != "=> ok":
             print(f"md2pdf: Obsidian export failed: {res}", file=sys.stderr)
             return 1
         # printToPdf swallows its own errors (it only shows a Notice), so
-        # the file on disk is the success signal.
+        # this run's file on disk is the success signal.
         for _ in range(50):
-            if os.path.exists(out) and os.path.getmtime(out) != before and os.path.getsize(out) > 0:
+            if os.path.exists(tmp_out) and os.path.getsize(tmp_out) > 0:
+                os.replace(tmp_out, out)
                 print(out)
+                rc = 0
                 return 0
             time.sleep(0.1)
         print("md2pdf: Obsidian reported success but wrote no PDF (see Obsidian's notice)", file=sys.stderr)
         return 1
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+        if os.path.exists(scratch):
+            print(f"md2pdf: warning: scratch folder not removed, delete it by hand: {scratch}"
+                  f" (a later run removes it after {STALE_SCRATCH_S // 60} min)", file=sys.stderr)
+        if rc != 0 and os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":
