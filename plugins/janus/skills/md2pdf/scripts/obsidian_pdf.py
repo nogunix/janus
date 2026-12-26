@@ -47,8 +47,20 @@ IMG_MD = re.compile(r"(?<!\\)(!\[[^\]\n]*\]\()(<[^>\n]+>|(?:[^()\s]|\([^()\s]*\)
 # is scanned in linear time.
 IMG_WIKI = re.compile(r"(?<!\\)!\[\[([^\[\]|#\n]+)((?:[|#][^\[\]\n]*)?)\]\]")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-INDENTED_RE = re.compile(r"^( {4}|\t)")
-LIST_ITEM_RE = re.compile(r"^\s{0,3}([-*+]|\d{1,9}[.)])(\s|$)")
+LIST_ITEM_RE = re.compile(r"^( {0,3})([-*+]|\d{1,9}[.)])( +|$)")
+
+
+def detab(line):
+    """Expand leading tabs to 4-column stops (CommonMark's rule for indentation)."""
+    col, i = 0, 0
+    while i < len(line) and line[i] in " \t":
+        col = col + 1 if line[i] == " " else col + 4 - col % 4
+        i += 1
+    return " " * col + line[i:]
+
+
+def indent_of(line):
+    return len(line) - len(line.lstrip(" "))
 BACKTICKS_RE = re.compile(r"`+")
 
 
@@ -187,50 +199,65 @@ def stage_images(text, src_dir, dst_dir, asset_root, warnings):
             last = b
         return "".join(parts) + prose(block[last:])
 
-    # Classify lines: fenced code, indented code (4 spaces / tab after a
-    # blank line, outside a list: a list item's continuation is not code),
-    # or prose. Only prose is rewritten.
+    # Classify lines: fenced code, indented code, or prose; only prose is
+    # rewritten. Columns are relative to the enclosing list item's content
+    # column (CommonMark): inside "- Example:" an indented code block starts
+    # at 2+4 columns and a fence at 2-5, while a line at 2-5 columns is
+    # the item's paragraph text.
     out, buf = [], []
-    fence, prev_blank, prev_code, ctx = None, True, False, None
+    fence, fence_base = None, 0
+    prev_blank, prev_code = True, False
+    list_col = None  # content column of the open list item, if any
 
     def flush():
         if buf:
             out.append(chunk("\n".join(buf)))
             buf.clear()
 
-    for line in text.split("\n"):
-        m = FENCE_RE.match(line)
+    for raw in text.split("\n"):
+        line = detab(raw)
         blank = not line.strip()
+        ind = indent_of(line)
         if fence is not None:
-            out.append(line)
+            out.append(raw)
+            m = FENCE_RE.match(line[min(ind, fence_base):])
             # Closes only on the same character, at least as long, nothing after.
             if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) \
                     and not line.strip().lstrip(fence[0]):
                 fence = None
             continue
-        if m:
-            flush()
-            fence = m.group(1)
-            out.append(line)
-            prev_blank, prev_code, ctx = False, False, "para"
-            continue
-        if not blank and INDENTED_RE.match(line) and (prev_code or (prev_blank and ctx != "list")):
-            flush()
-            out.append(line)
-            prev_blank, prev_code = False, True
-            continue
-        if blank and prev_code:
-            out.append(line)  # a blank line inside or right after indented code
+        if blank:
+            if prev_code:
+                out.append(raw)  # inside or right after an indented code block
+            else:
+                buf.append(raw)
             prev_blank = True
             continue
-        buf.append(line)
-        if not blank:
-            if LIST_ITEM_RE.match(line):
-                ctx = "list"
-            elif not INDENTED_RE.match(line):
-                ctx = "para"
-            prev_code = False
-        prev_blank = blank
+        # Leaving the list item: a non-blank line after a blank one that is
+        # indented less than the item's content (lazy lines stay in it).
+        if list_col is not None and prev_blank and ind < list_col:
+            list_col = None
+        base = list_col or 0
+        if ind >= base + 4 and (prev_code or prev_blank):
+            flush()
+            out.append(raw)
+            prev_blank, prev_code = False, True
+            continue
+        m = FENCE_RE.match(line[base:]) if ind >= base else None
+        if m:
+            flush()
+            fence, fence_base = m.group(1), base
+            out.append(raw)
+            prev_blank, prev_code = False, False
+            continue
+        li = LIST_ITEM_RE.match(line[base:]) if ind >= base else None
+        if li:
+            gap = len(li.group(3))
+            # 1-4 spaces after the marker set the content column; 5+ means
+            # the content is itself indented code, so the column is marker+1.
+            list_col = base + len(li.group(1)) + len(li.group(2)) + (gap if 1 <= gap <= 4 else 1)
+        buf.append(raw)
+        prev_blank, prev_code = False, False
     flush()
     return "\n".join(out)
 
