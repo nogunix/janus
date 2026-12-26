@@ -2,6 +2,35 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.8.0 — 2026-12-27
+
+- **md2pdf renders with ope only (breaking).** `md2pdf.sh` now always
+  runs [obsidian-pdf-exporter](https://github.com/Spenhouet/obsidian-pdf-exporter)
+  (ope, MIT, user-installed) through `scripts/ope_pdf.py`: callouts,
+  highlights, wikilinks, embeds and mermaid (drawn in-process, no Node or
+  browser), headless, so the same command runs locally and in CI. The
+  pandoc + WeasyPrint engine (`css/default.css`, `--css`) and the
+  Obsidian-app engine (`obsidian_pdf.py`, `--vault`, `--landscape`, …) are
+  removed, and so is `--engine`. A missing ope is exit 3 with the install
+  command, never a quiet switch to another renderer. The image staging
+  rules move unchanged to `scripts/staging.py`.
+- Title: without `--title`, only a leading H1 that is the only H1 becomes
+  the title; an H1 further down stays a section heading (it was promoted
+  and removed from the body). An explicit `--title` now leaves the
+  document's own heading in place (it was dropped).
+- macOS: when `DYLD_FALLBACK_LIBRARY_PATH` was unset, dyld's own defaults
+  (`~/lib`, `/usr/local/lib`, `/lib`, `/usr/lib`) are kept after the
+  Homebrew dirs, since setting the variable replaces them. pip/distlib's
+  `/bin/sh` launcher (a quoted absolute interpreter path, written for a long
+  venv path) is bypassed like uv's, so SIP cannot strip `DYLD_*` there
+  either. The Pango problem is reported upstream as
+  Spenhouet/obsidian-pdf-exporter#203.
+- `obsidian_export.py --pdf` goes through md2pdf (ope); `--pdf-engine` is
+  removed. Exporting a case with a PDF no longer needs the Obsidian app.
+- `test_ope_pdf` covers the fixes above; `test_md2pdf_staging` now covers
+  `staging.py` (the scratch-folder sweep went with the Obsidian engine).
+  Review fixes from `/code-review` of PR #45.
+
 ## 1.7.0 — 2026-12-26
 
 - **md2pdf: headless Obsidian-syntax PDFs through ope.** New engine

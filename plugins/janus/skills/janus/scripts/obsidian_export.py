@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Export a finished case as Obsidian notes: report, findings and cited sources.
 
-    obsidian_export.py cases/<id> --vault NAME|PATH [--folder janus] [--pdf [--pdf-engine E]]
+    obsidian_export.py cases/<id> --vault NAME|PATH [--folder janus] [--pdf]
 
 The gated report (results/synthesis.md) is never modified; this writes a
 derived copy into the vault at <vault>/<folder>/<case-id>/:
@@ -22,10 +22,8 @@ to its heading and rewritten as that text (Obsidian's stripHeadingForLink
 form, percent-encoded). `#L<a>-L<b>` line ranges have no Obsidian
 equivalent: the link keeps its file and the range moves into the text.
 
---pdf also renders <case-id>.pdf beside the note through the md2pdf skill
-(default engine `auto`: ope, the headless Obsidian-syntax renderer, when
-installed, else pandoc + WeasyPrint; `--pdf-engine obsidian` uses the
-running Obsidian app instead).
+--pdf also renders <case-id>.pdf beside the note through the md2pdf skill,
+which uses ope (the headless Obsidian-syntax renderer; no Obsidian app).
 
 Deterministic, stdlib only, offline (no Obsidian app needed).
 Exit 0 on success, 1 on a usage/input error.
@@ -442,8 +440,6 @@ def main(argv=None):
     ap.add_argument("--folder", default="janus", help="folder inside the vault (default: janus)")
     ap.add_argument("--report", help="report to export (default: results/synthesis.md)")
     ap.add_argument("--pdf", action="store_true", help="also render <case-id>.pdf via the md2pdf skill")
-    ap.add_argument("--pdf-engine", default="auto", choices=["auto", "ope", "pandoc", "obsidian"],
-                    help="md2pdf engine for --pdf (default: auto = ope if installed, else pandoc)")
     a = ap.parse_args(argv)
 
     vault = resolve_vault(a.vault)
@@ -455,10 +451,7 @@ def main(argv=None):
     if a.pdf:
         md2pdf = HERE.parent.parent / "md2pdf" / "scripts" / "md2pdf.sh"
         pdf = out.with_suffix(".pdf")
-        cmd = [str(md2pdf), str(out), str(pdf), "--engine", a.pdf_engine]
-        if a.pdf_engine == "obsidian":
-            cmd += ["--vault", vault.name]
-        r = subprocess.run(cmd)
+        r = subprocess.run([str(md2pdf), str(out), str(pdf)])
         if r.returncode != 0:
             print(f"obsidian_export: notes exported, PDF failed (md2pdf exit {r.returncode})", file=sys.stderr)
             return 1

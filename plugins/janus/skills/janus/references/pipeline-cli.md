@@ -78,11 +78,10 @@ python3 <skill-dir>/scripts/obsidian_export.py cases/<id> --vault NAME|PATH [--f
   Obsidian's link-safe form, so a click lands on the finding; `#L<a>-L<b>`
   moves into the link text. An unresolvable fragment is dropped with a
   `warn:` line.
-- `--pdf` renders `<id>.pdf` beside the note through the md2pdf skill:
-  `--pdf-engine auto` (default) uses ope — headless, renders the callouts —
-  when installed, else pandoc + WeasyPrint; `--pdf-engine obsidian` uses the
-  running Obsidian app. The notes are exported even when the PDF step fails
-  (exit 1).
+- `--pdf` renders `<id>.pdf` beside the note through the md2pdf skill,
+  which uses ope (headless, renders the callouts; no Obsidian app). The notes
+  are exported even when the PDF step fails (exit 1; 3 from md2pdf = ope not
+  installed).
 - `--vault` takes a vault name registered in Obsidian's `obsidian.json`, or
   a path — only a value with a `/` or a leading `~` / `.` is read as a path,
   so a bare name never lands in a same-named directory under the cwd.
