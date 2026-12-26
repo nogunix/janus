@@ -2885,7 +2885,7 @@ def test_obsidian_export():
             "> exact words\n> — [F1](../findings/doc-search.md#f1-fix-in-41841-kernel-3-see-kcs)\n\n"
             "### H2: Config (Confidence: LOW — RULED-OUT)\n\n"
             "### H0: Driver (Confidence: HIGH) — REFUTED\n\n"
-            "```\n[ignored](../findings/nope.md#x)\n```\n[core](../artifacts/vmcore) [gone](../findings/doc-search.md#nope)\n")
+            "````\n```\n[ignored](../findings/nope.md#x)\n> not a quote\n````\n[core](../artifacts/vmcore) [gone](../findings/doc-search.md#nope)\n")
         out, copied, warns = ox.export(case, vault)
         text = out.read_text()
         check(out == vault / "janus" / "c1" / "c1.md", "obsidian_export: report lands at <vault>/janus/<id>/<id>.md")
@@ -2903,7 +2903,8 @@ def test_obsidian_export():
         check("> [!summary]\n> It is the kernel." in text and "> [!warning] Gaps\n> no lab" in text
               and "> [!quote] Quote — F1\n> exact words" in text,
               "obsidian_export: summary, gaps and verbatim-quote callouts")
-        check("[ignored](../findings/nope.md#x)" in text, "obsidian_export: links inside code fences are untouched")
+        check("[ignored](../findings/nope.md#x)" in text and "[!quote] Quote\n> not a quote" not in text,
+              "obsidian_export: links and quotes inside a fence are untouched, even past a shorter inner fence")
         check("[core](file://" in text and not (vault / "janus" / "c1" / "artifacts").exists(),
               "obsidian_export: artifacts are never copied into the vault; the link points at the case copy")
         check("[gone](findings/doc-search.md)" in text and any("#nope" in w for w in warns),

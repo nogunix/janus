@@ -55,7 +55,7 @@ linkcheck = _load("linkcheck")
 LINK_RE = re.compile(r"(?<!!)\[(?P<text>[^\]\n]*)\]\((?P<target>[^)\s]+)\)")
 EXTERNAL_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.I)
 LINE_FRAG_RE = re.compile(r"^L(\d+)(?:-L(\d+))?$")
-FENCE_RE = re.compile(r"^\s*(```|~~~)")
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(?P<title>.+?)\s*#*\s*$")
 HYP_RE = re.compile(r"^(#{2,4})\s+(?P<id>H\d+[a-z]?)\s*[:.\-—]\s*(?P<title>.*)$")
 CONF_RE = re.compile(r"\(\s*Confidence\s*[:：]?\s*(?P<level>HIGH|MEDIUM|LOW)(?P<rest>[^)]*)\)", re.I)
@@ -71,6 +71,18 @@ REJECTED_TAIL_RE = re.compile(r"\s*[—–-]*\s*\b(REFUTED|RULED[- ]OUT)\b\s*$",
 CALLOUT_FOR = {"HIGH": "success", "MEDIUM": "warning", "LOW": "question"}
 COPY_MAX_BYTES = 5 * 1024 * 1024
 SKIP_DIRS = {"artifacts"}  # vmcores, coredumps: never copied into a vault
+
+
+def step_fence(line, fence):
+    """(new fence, line is code) — a fence closes only on the same character,
+    at least as long, with nothing after it (so ```` is not closed by ```)."""
+    m = FENCE_RE.match(line)
+    if fence is None:
+        return (m.group(1), True) if m else (None, False)
+    if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) \
+            and not line.strip().lstrip(fence[0]):
+        return None, True
+    return fence, True
 
 
 # --- tables / parsing -------------------------------------------------------
@@ -247,11 +259,10 @@ class Exporter:
                     self.warnings.append(f"{src.name}: no heading for #{frag} in {rel.as_posix()}; fragment dropped")
             return f"[{label}]({new}){suffix}"
 
-        out, fence = [], False
+        out, fence = [], None
         for line in text.split("\n"):
-            if FENCE_RE.match(line):
-                fence = not fence
-            out.append(line if fence else LINK_RE.sub(sub, line))
+            fence, code = step_fence(line, fence)
+            out.append(line if code else LINK_RE.sub(sub, line))
         return "\n".join(out)
 
     def enqueue(self, path):
@@ -294,12 +305,11 @@ def quote_block(lines):
 
 
 def add_callouts(lines, meta):
-    out, i, fence = [], 0, False
+    out, i, fence = [], 0, None
     while i < len(lines):
         line = lines[i]
-        if FENCE_RE.match(line):
-            fence = not fence
-        if fence:
+        fence, code = step_fence(line, fence)
+        if code:
             out.append(line)
             i += 1
             continue
