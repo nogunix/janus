@@ -18,10 +18,14 @@ ope exports a *folder* (one section per `Folder/Folder.md`), so this script:
   3. runs `ope export` to a run-unique temp file and atomically moves it
      onto OUTPUT.
 
-macOS: the `ope` launcher is a `#!/bin/sh` trampoline and SIP strips
-DYLD_* variables from /bin/sh, so WeasyPrint cannot find Homebrew's Pango.
-This script runs ope's own Python directly with DYLD_FALLBACK_LIBRARY_PATH
-set to the Homebrew / MacPorts lib directories.
+macOS: WeasyPrint dlopens Pango/GLib by bare name, and dyld does not search
+/opt/homebrew/lib (Apple Silicon Homebrew), so a plain `ope export` fails
+with "cannot load library 'libgobject-2.0-0'" even after `ope setup` (which
+reports the libraries MISSING, runs `brew install pango`, and changes
+nothing). This script sets DYLD_FALLBACK_LIBRARY_PATH to the Homebrew /
+MacPorts lib directories and runs ope's own Python directly, so the
+variable also survives a relocatable `#!/bin/sh` launcher (as uvx creates),
+from which SIP would strip DYLD_*.
 
 Stdlib only. Exit 0 and print OUTPUT on success; exit 3 when ope is not
 installed or cannot start (callers may fall back to pandoc); exit 1 for any
@@ -57,7 +61,7 @@ class Unavailable(Exception):
 
 
 def ope_command(which=shutil.which):
-    """argv prefix that runs ope, preferring its Python over the sh launcher."""
+    """argv prefix that runs ope through its own Python (a sh launcher would drop DYLD_*)."""
     exe = which("ope")
     if not exe:
         raise Unavailable("ope not found on PATH (uv tool install obsidian-pdf-exporter && ope setup)")

@@ -13,10 +13,12 @@ Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`
   `--engine obsidian` stays for a pixel-exact Obsidian rendering. ope
   exports a folder, so the file is staged as its root note (same image
   staging rules), a single leading H1 becomes `--title`, and the PDF goes
-  through a run-unique temp file. On macOS ope's own Python is run with
-  `DYLD_FALLBACK_LIBRARY_PATH` set to the Homebrew lib dirs, because SIP
-  strips `DYLD_*` from the `/bin/sh` launcher and WeasyPrint then cannot
-  load Pango. New `test_ope_pdf` (offline, fake ope).
+  through a run-unique temp file. On macOS `DYLD_FALLBACK_LIBRARY_PATH` is
+  set to the Homebrew lib dirs: dyld does not search `/opt/homebrew/lib`,
+  so WeasyPrint cannot load Pango even after `ope setup` (which reports the
+  libraries MISSING and claims success). ope's own Python is run directly
+  so the variable also survives a `/bin/sh` launcher (uvx), from which SIP
+  strips `DYLD_*`. New `test_ope_pdf` (offline, fake ope).
 - `obsidian_export.py --pdf` goes through md2pdf `auto` (new
   `--pdf-engine auto|ope|pandoc|obsidian`), so exporting a case with a PDF
   no longer needs the Obsidian app.

@@ -69,10 +69,12 @@ ope engine: ope exports a *folder*, so `ope_pdf.py` stages INPUT.md as
 (same staging rules as below), turns a single leading H1 into `--title` (so
 the title block and section 1 do not repeat), and writes through a
 run-unique temp file. Links to other notes stay as text (one summary line on
-stderr). Properties (frontmatter) are dropped from the PDF. On macOS it runs
-ope's own Python with `DYLD_FALLBACK_LIBRARY_PATH` set to the Homebrew lib
-dirs, because the `ope` launcher is a `/bin/sh` trampoline and SIP strips
-`DYLD_*` from it (without this WeasyPrint cannot load Pango).
+stderr). Properties (frontmatter) are dropped from the PDF. On macOS it sets
+`DYLD_FALLBACK_LIBRARY_PATH` to the Homebrew lib dirs: dyld does not search
+`/opt/homebrew/lib`, so WeasyPrint cannot load Pango, and `ope setup` does
+not fix that (it reports the libraries MISSING and still claims success).
+It runs ope's own Python so the variable also survives a `/bin/sh` launcher
+(uvx), from which SIP strips `DYLD_*`.
 
 Common options: `--asset-root DIR` (only images under it are copied;
 default: the input's directory), `--timeout SEC`.
