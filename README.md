@@ -337,8 +337,9 @@ hook-script paths, and SKILL.md ↔ agents/ stage sync.
 Submitted to Anthropic's community marketplace for review; once approved
 it will also be installable via `/plugin marketplace add
 anthropics/claude-plugins-community` → `janus@claude-community`. Until
-then, use the direct-from-GitHub install above — it tracks `main`, which
-is always the latest plugin version (tagged releases are cut per version).
+then, use the direct-from-GitHub install above — it installs from `main`,
+which is always the latest plugin version (tagged releases are cut per
+version); see Updating below for picking up later releases.
 
 Restart Claude Code so the skills and agents load, then verify:
 
@@ -346,10 +347,29 @@ Restart Claude Code so the skills and agents load, then verify:
 - `/janus` appears in the skill list; the 13 `janus:*` agents (11
   pipeline stages + 2 periodic) appear in the Agent tool list
 
-Day-to-day maintenance:
+#### Updating
+
+Claude Code does not load the plugin from the marketplace source. It
+loads a copy taken at install time under
+`~/.claude/plugins/cache/janus/janus/<version>/`. A `git pull` or a local
+edit is therefore not picked up on its own, and neither is a new
+release on GitHub, even though `/plugin` lists the clone as
+"Read from". To update:
 
 ```
-/plugin marketplace update janus    # re-read the local clone after edits
+/plugin marketplace update janus    # re-read the marketplace (GitHub or local clone)
+/plugin update janus@janus          # re-copy the plugin into the cache
+```
+
+Then restart Claude Code. Running only `marketplace update` leaves the
+old cached version loaded. The same commands work from a shell as
+`claude plugin marketplace update janus` and
+`claude plugin update janus@janus`. `/plugin` shows the version that is
+loaded; compare it with `plugins/janus/.claude-plugin/plugin.json`.
+
+To remove the plugin:
+
+```
 /plugin uninstall janus@janus       # remove the plugin
 /plugin marketplace remove janus    # remove the marketplace entry
 ```
