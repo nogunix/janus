@@ -13,7 +13,8 @@ description: >-
   ranked-hypothesis report handed off to a human review queue.
   Read-only, sandboxed; never spoofs guardrails. Triggers: "vmcoreを解析", "このpanicの原因", "OOM調査",
   "アップグレード互換性を調査", "CVEの影響評価", "オペレータの挙動を調査",
-  "バージョン間の差分を調査", "ラボを立てて再現", "ラボで検証", "SNOラボで再現".
+  "バージョン間の差分を調査", "ラボを立てて再現", "ラボで検証", "SNOラボで再現",
+  "ケースをObsidianに書き出し".
 ---
 
 # JANUS — OpenShift research & investigation pipeline
@@ -211,7 +212,7 @@ If `iac-author` failed or left `TODO(iac-author)` markers, do not launch `lab-ve
 
 ### 5. Fan in (collect) — and gap-driven follow-up
 
-**The findings file on disk is the authoritative completion signal.** On every wake while stages are outstanding, run `pipeline.py status cases/<id>` (briefed vs `findings/`, never-launched stages → gaps, budget, `findings.py digest`) — read that, not the full files. Exit `0` = all files on disk (**proceed even if a notification never arrived**), `3` = outstanding, `1` = `lint FAIL` (have that stage fix its file before step 6). A stage silent well past its expected duration with no file is failed: `freeze --failed <stage> --reason "<why>"` notes it in `audit/`. Record each returned run's host-reported usage with `pipeline.py usage` (flags: `references/pipeline-cli.md`).
+**The findings file on disk is the authoritative completion signal.** On every wake while stages are outstanding, run `pipeline.py status cases/<id>` (briefed vs `findings/`, unlaunched → gaps, budget, digest) — read that, not the full files. Exit `0` = all files on disk (**proceed even if a notification never arrived**), `3` = outstanding, `1` = `lint FAIL` (have that stage fix its file before step 6). A stage silent well past its expected duration with no file is failed: `freeze --failed <stage> --reason "<why>"` notes it in `audit/`. Record each returned run's host-reported usage with `pipeline.py usage` (flags: `references/pipeline-cli.md`).
 
 **Budgeted convergence loop.** From the digest, route gaps to follow-up stages, read their findings, and repeat until the first of:
 - **converged** — every primary objective has `VERIFIED` evidence (`status` lists VERIFIED findings; whether they answer the objectives is the lead's call): stop early;
@@ -245,7 +246,7 @@ python3 <skill-dir>/scripts/pipeline.py freeze cases/<id>
 python3 <skill-dir>/scripts/pipeline.py brief cases/<id> synthesize --append cases/<id>/audit/dropped-stages.md  # when it exists
 ```
 
-`freeze` runs `findings.py lint`, `quotecheck.py` and `chain.py verify` on the findings, writes `audit/anchor-map.tsv`, then seals and locks — nothing if a step fails. The brief names `audit/anchor-map.tsv` (never pasted), the `mode:` report template, and the `reportlint.py` / `linkcheck.py` / `quotecheck.py` runs `synthesize` does on its own report. **Synthesize always writes in English**: `results/synthesis.md` for `en`; `results/synthesis-en.md` for `ja`, then step 6a. A send-back revision re-runs `brief … synthesize` (a relaunch, not charged).
+`freeze` runs findings lint, quotecheck and `chain.py verify`, writes `audit/anchor-map.tsv`, then seals and locks — nothing if a step fails. The brief names `audit/anchor-map.tsv` (never pasted), the `mode:` report template, and the `reportlint.py` / `linkcheck.py` / `quotecheck.py` runs `synthesize` does on its own report. **Synthesize always writes in English**: `results/synthesis.md` for `en`; `results/synthesis-en.md` for `ja`, then step 6a. A send-back revision re-runs `brief … synthesize` (a relaunch, not charged).
 
 ### 6a. Launch localize (only when `report_language` ≠ `en`)
 
@@ -273,6 +274,8 @@ Record every send-back before writing the revision brief, with `sendback.py reco
 python3 <skill-dir>/scripts/pipeline.py handoff cases/<id> --status done          # DONE_<id>.md
 python3 <skill-dir>/scripts/pipeline.py handoff cases/<id> --status needs_human   # NEEDS_HUMAN_<id>.md
 ```
+
+Obsidian notes/PDF: `scripts/obsidian_export.py --help`.
 
 ### What the lead does NOT do
 

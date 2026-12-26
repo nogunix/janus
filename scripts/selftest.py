@@ -14,6 +14,7 @@ no MCP servers; stdlib-only, like validate.py. Exit 1 on any failure.
 """
 
 import errno
+import os
 import importlib.util
 import json
 import subprocess
@@ -2860,6 +2861,79 @@ def test_validate_progressive_disclosure():
         ds.write_text(orig_ds)
 
 
+def test_obsidian_export():
+    """obsidian_export.py: a vault copy of the case whose evidence links Obsidian can resolve."""
+    ox = load("obsidian_export")
+    with tempfile.TemporaryDirectory() as td:
+        case, vault = Path(td) / "cases" / "c1", Path(td) / "vault"
+        for d in ("findings", "results", "audit", "artifacts"):
+            (case / d).mkdir(parents=True)
+        vault.mkdir()
+        (case / "case.yaml").write_text("id: c1\nmode: artifact\nstatus: done\nreport_language: en\n")
+        (case / "audit" / "source-001-x.md").write_text("line\n" * 20)
+        (case / "artifacts" / "vmcore").write_text("x")
+        (case / "findings" / "doc-search.md").write_text(
+            "---\nstage: doc-search\nmodel: m\n---\n\n# doc-search\n\n## Findings\n\n"
+            "### F1: Fix in 4.18.41: kernel #3 (see KCS)\n- **Ref**: [cap](../audit/source-001-x.md#L2-L4)\n")
+        (case / "results" / "synthesis.md").write_text(
+            "# Investigation Report — c1\n\n| Field | Value |\n|---|---|\n| Date | 2026-01-02 |\n"
+            "| Question | Why [x](https://e.x)? |\n\n## Execution Metadata\n| Metric | Value |\n|---|---|\n"
+            "| Total findings | HIGH: 1, MEDIUM: 0, LOW: 0 |\n| Evidence basis | VERIFIED: 1, REASONED: 0, ASSUMED: 0 |\n"
+            "| Review rounds | 2 |\n| Gaps | no lab |\n\n## Executive Summary\nIt is the kernel.\n\n"
+            "## Hypotheses\n\n### H1: Kernel bug (Confidence: HIGH)\n**Evidence:**\n"
+            "- [docs] [F1](../findings/doc-search.md#f1-fix-in-41841-kernel-3-see-kcs) — shows it\n\n"
+            "> exact words\n> — [F1](../findings/doc-search.md#f1-fix-in-41841-kernel-3-see-kcs)\n\n"
+            "### H2: Config (Confidence: LOW — RULED-OUT)\n\n"
+            "### H0: Driver (Confidence: HIGH) — REFUTED\n\n"
+            "````\n```\n[ignored](../findings/nope.md#x)\n> not a quote\n````\n[core](../artifacts/vmcore) [gone](../findings/doc-search.md#nope)\n")
+        out, copied, warns = ox.export(case, vault)
+        text = out.read_text()
+        check(out == vault / "janus" / "c1" / "c1.md", "obsidian_export: report lands at <vault>/janus/<id>/<id>.md")
+        check(text.startswith("---\njanus_case: \"c1\"\n") and 'question: "Why x?"' in text
+              and "findings_high: 1\n" in text and "basis_verified: 1\n" in text and "review_rounds: 2\n" in text
+              and 'top_hypothesis: "H1: Kernel bug"' in text and 'top_confidence: "HIGH"' in text
+              and '  - "janus/artifact"' in text,
+              "obsidian_export: Properties come from the report tables, case.yaml and the live top hypothesis")
+        check("(findings/doc-search.md#F1%20Fix%20in%204.18.41%20kernel%203%20%28see%20KCS%29)" in text,
+              "obsidian_export: a GitHub slug becomes the heading text in Obsidian's link-safe, encoded form")
+        check("> [!success] Confidence: HIGH\n\n**Evidence:**" in text
+              and "> [!failure] Confidence: LOW — RULED-OUT" in text
+              and "> [!failure] Confidence: HIGH — REFUTED" in text,
+              "obsidian_export: hypothesis confidence callouts, blank line so the next paragraph stays outside")
+        check("> [!summary]\n> It is the kernel." in text and "> [!warning] Gaps\n> no lab" in text
+              and "> [!quote] Quote — F1\n> exact words" in text,
+              "obsidian_export: summary, gaps and verbatim-quote callouts")
+        check("[ignored](../findings/nope.md#x)" in text and "[!quote] Quote\n> not a quote" not in text,
+              "obsidian_export: links and quotes inside a fence are untouched, even past a shorter inner fence")
+        check("[core](file://" in text and not (vault / "janus" / "c1" / "artifacts").exists(),
+              "obsidian_export: artifacts are never copied into the vault; the link points at the case copy")
+        check("[gone](findings/doc-search.md)" in text and any("#nope" in w for w in warns),
+              "obsidian_export: an unknown fragment is dropped with a warning, the file link kept")
+        f1 = (vault / "janus" / "c1" / "findings" / "doc-search.md").read_text()
+        check('janus_report: "[[c1]]"' in f1 and "  - janus/finding" in f1 and f1.startswith("---\nstage: doc-search"),
+              "obsidian_export: findings keep their frontmatter and gain tags + a report backlink")
+        check("[cap](../audit/source-001-x.md) (L2–L4)" in f1
+              and (vault / "janus" / "c1" / "audit" / "source-001-x.md").is_file(),
+              "obsidian_export: a cited capture is copied; its line range moves into the link text")
+        check((case / "results" / "synthesis.md").read_text().count("[!") == 0,
+              "obsidian_export: the gated report is never modified")
+        hyps = ox.hypotheses(["### H1: Driver (Confidence: HIGH — REFUTED)", "### H2: Fw (Confidence: MEDIUM)"])
+        check([h["ruled_out"] for h in hyps] == [True, False] and hyps[0]["title"] == "Driver",
+              "obsidian_export: REFUTED counts as rejected, so it is never the top hypothesis")
+        cwd = os.getcwd()
+        try:
+            os.chdir(td)  # td has a `vault/` directory: a bare name must not resolve to it
+            try:
+                ox.resolve_vault("vault")
+                bare_ok = False
+            except SystemExit:
+                bare_ok = True
+            check(bare_ok and ox.resolve_vault("./vault") == vault.resolve(),
+                  "obsidian_export: a bare --vault is a registered name, never a same-named cwd directory")
+        finally:
+            os.chdir(cwd)
+
+
 def main():
     test_chain()
     test_lock()
@@ -2887,6 +2961,7 @@ def main():
     test_gslides()
     test_jpfont()
     test_pipeline()
+    test_obsidian_export()
     test_validate_progressive_disclosure()
     if failures:
         print(f"{len(failures)} self-test(s) failed")
