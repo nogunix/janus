@@ -2935,11 +2935,11 @@ def test_obsidian_export():
 
 
 def test_md2pdf_staging():
-    """md2pdf obsidian_pdf.py: what is staged into the vault, and what is never touched."""
+    """md2pdf staging.py: which images are staged next to the note, and what is never touched."""
     import shutil
     import socket
     import time
-    op = load("obsidian_pdf", PLUGIN / "skills/md2pdf/scripts")
+    op = load("staging", PLUGIN / "skills/md2pdf/scripts")
     with tempfile.TemporaryDirectory() as td:
         src, outside = Path(td) / "doc", Path(td) / "outside"
         src.mkdir()
@@ -2971,7 +2971,7 @@ def test_md2pdf_staging():
         check(not wrong, f"md2pdf staging: images rewritten only outside code ({wrong or 'all cases'})")
         text, warns = staged("![s](../outside/secret.png)\n")
         check("assets/" not in text and any("asset-root" in w for w in warns),
-              "md2pdf staging: an image outside --asset-root is not copied into the vault")
+              "md2pdf staging: an image outside --asset-root is not copied")
 
         (src / "d").mkdir()
         os.symlink(str(outside), str(src / "evil"))
@@ -2989,28 +2989,6 @@ def test_md2pdf_staging():
         op.code_spans(blk)
         check(time.time() - t0 < 0.5, "md2pdf staging: unmatched backtick runs are paired in linear time")
 
-        vault = Path(td) / "vault"
-        vault.mkdir()
-        host = socket.gethostname()
-
-        def scratch(name, owner=None, age=0):
-            d = vault / name
-            d.mkdir()
-            if owner is not None:
-                owner.setdefault("started", time.time() - age)
-                (d / op.OWNER_FILE).write_text(json.dumps(owner))
-
-        scratch("_md2pdf-personal-notes")
-        scratch("_md2pdf-aaaaaaaa")
-        scratch("_md2pdf-bbbbbbbb", {"tool": "md2pdf", "pid": os.getpid(), "host": host}, 9999)
-        scratch("_md2pdf-cccccccc", {"tool": "md2pdf", "pid": 2 ** 22 + 1, "host": host}, 9999)
-        scratch("_md2pdf-dddddddd", {"tool": "md2pdf", "pid": 2 ** 22 + 1, "host": host}, 10)
-        scratch("_md2pdf-eeeeeeee", {"tool": "md2pdf", "pid": 1, "host": "elsewhere"}, 9999)
-        op.sweep_stale(str(vault))
-        left = sorted(p.name for p in vault.iterdir())
-        check(left == ["_md2pdf-aaaaaaaa", "_md2pdf-bbbbbbbb", "_md2pdf-dddddddd",
-                       "_md2pdf-eeeeeeee", "_md2pdf-personal-notes"],
-              "md2pdf staging: the sweep removes only an owned, old scratch folder whose process is gone")
 
 
 def test_ope_pdf():
@@ -3028,6 +3006,14 @@ def test_ope_pdf():
         cmd = op.ope_command(which=lambda _: str(tramp))
         check(cmd[:2] == [str((venv / "python").resolve()), "-c"],
               "ope_pdf: the sh trampoline is bypassed for ope's own Python (SIP strips DYLD_* from /bin/sh)")
+        abs_py = td / "deep venv" / "bin" / "python"
+        abs_py.parent.mkdir(parents=True)
+        abs_py.write_text("#!/bin/sh\n")
+        abs_py.chmod(0o755)
+        pipt = td / "ope-pip"
+        pipt.write_text("#!/bin/sh\n" + q3 + f"exec' \"{abs_py}\" \"$0\" \"$@\"\n' " + q3 + "\n")
+        check(op.ope_command(which=lambda _: str(pipt))[:2] == [str(abs_py), "-c"],
+              "ope_pdf: pip/distlib's quoted absolute-path trampoline is bypassed too")
         envsh = td / "ope-env"
         envsh.write_text("#!/usr/bin/env python3\n")
         check(op.ope_command(which=lambda _: str(envsh)) == [str(envsh)],
@@ -3042,10 +3028,15 @@ def test_ope_pdf():
         check(env["DYLD_FALLBACK_LIBRARY_PATH"] == "/x:/opt/homebrew/lib"
               and "DYLD_FALLBACK_LIBRARY_PATH" not in op.ope_env({}, "linux"),
               "ope_pdf: Homebrew lib dirs join DYLD_FALLBACK_LIBRARY_PATH on macOS only")
+        fresh = op.ope_env({}, "darwin", lambda d: d == "/opt/homebrew/lib")["DYLD_FALLBACK_LIBRARY_PATH"].split(":")
+        check(fresh[0] == "/opt/homebrew/lib" and fresh[-2:] == ["/lib", "/usr/lib"],
+              "ope_pdf: an unset DYLD_FALLBACK_LIBRARY_PATH keeps dyld's defaults after the Homebrew dirs")
         title, body = op.split_title("---\na: 1\n---\n# Report — c1\n\n## S\n```\n# not\n```\n")
         check(title == "Report — c1" and body == "---\na: 1\n---\n## S\n```\n# not\n```\n",
               "ope_pdf: a single H1 (outside code, after frontmatter) becomes the title")
         check(op.split_title("# A\n# B\n")[0] is None, "ope_pdf: two H1s stay in the body")
+        later = "Intro\n\n## A\n\n# Appendix\n"
+        check(op.split_title(later) == (None, later), "ope_pdf: an H1 below other text stays a section heading")
 
         # Full run against a fake `ope` that records its arguments and writes a PDF.
         bindir = td / "bin"
@@ -3079,6 +3070,14 @@ def test_ope_pdf():
         check("--title My report" in args and "--no-toc" in args and staged.startswith("![p](<assets/001-p.png>)")
               and "    ![code](p.png)" in staged and (td / "assets.txt").read_text().strip() == "001-p.png",
               "ope_pdf: the note is staged as the folder's root note, H1 → --title, images via stage_images")
+        os.environ["PATH"] = f"{bindir}{os.pathsep}{old_path}"
+        try:
+            op.main([str(doc / "r.md"), str(td / "t.pdf"), "--title", "Customer copy"])
+        finally:
+            os.environ["PATH"] = old_path
+        check("--title Customer copy" in log.read_text().splitlines()[-1]
+              and (td / "staged.md").read_text().startswith("# My report"),
+              "ope_pdf: an explicit --title leaves the document's own H1 in the body")
         os.environ["PATH"] = str(td / "nowhere")
         try:
             rc3 = op.main([str(doc / "r.md"), str(td / "x.pdf")])

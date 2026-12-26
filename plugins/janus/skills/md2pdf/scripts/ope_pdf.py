@@ -4,17 +4,17 @@
 ope (https://github.com/Spenhouet/obsidian-pdf-exporter, MIT) renders
 Obsidian syntax — callouts, highlights, wikilinks, embeds, Mermaid (drawn
 in-process, no Node or browser) — through pandoc + WeasyPrint, without the
-Obsidian app. It is an optional, user-installed dependency:
+Obsidian app. It is md2pdf's only engine, installed by the user:
 
     uv tool install obsidian-pdf-exporter && ope setup    # or: pipx / pip
 
 ope exports a *folder* (one section per `Folder/Folder.md`), so this script:
 
   1. stages INPUT.md as <tmp>/<stem>/<stem>.md (the root note), copying its
-     relatively-linked images with obsidian_pdf.stage_images (same rules:
-     only under --asset-root, never from code, symlink-safe);
-  2. moves a single leading H1 into --title, so the title block and the
-     first section do not repeat each other;
+     relatively-linked images with staging.stage_images (only under
+     --asset-root, never from code, symlink-safe);
+  2. without --title, moves a leading H1 (the only H1) into --title, so the
+     title block and the first section do not repeat each other;
   3. runs `ope export` to a run-unique temp file and atomically moves it
      onto OUTPUT.
 
@@ -28,8 +28,7 @@ variable also survives a relocatable `#!/bin/sh` launcher (as uvx creates),
 from which SIP would strip DYLD_*.
 
 Stdlib only. Exit 0 and print OUTPUT on success; exit 3 when ope is not
-installed or cannot start (callers may fall back to pandoc); exit 1 for any
-other failure.
+installed or cannot start; exit 1 for any other failure.
 """
 import argparse
 import importlib.util
@@ -45,12 +44,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 UNAVAILABLE = 3
 DARWIN_LIB_DIRS = ("/opt/homebrew/lib", "/usr/local/lib", "/opt/local/lib")
 H1_RE = re.compile(r"^#\s+(.+?)\s*#*\s*$")
+# uv (relocatable): '''exec' "$(dirname -- "$(realpath -- "$0")")"/'python' "$0" "$@"
 TRAMPOLINE_RE = re.compile(r"""^'''exec' .*?/'?(python[0-9.]*)'? "\$0" "\$@"$""")
+# pip/distlib (long or spaced venv path): '''exec' "/abs/venv/bin/python" "$0" "$@"
+TRAMPOLINE_ABS_RE = re.compile(r"""^'''exec' "(/[^"]+)" "\$0" "\$@"$""")
+# dyld's own fallback list, which a set DYLD_FALLBACK_LIBRARY_PATH replaces
+DYLD_DEFAULT_FALLBACK = ("~/lib", "/usr/local/lib", "/lib", "/usr/lib")
 RUN_APP = "import sys; sys.argv[0] = 'ope'; from obsidian_pdf_exporter.main import app; app()"
 
 
-def _load_obsidian_pdf():
-    spec = importlib.util.spec_from_file_location("obsidian_pdf", os.path.join(HERE, "obsidian_pdf.py"))
+def _load_staging():
+    spec = importlib.util.spec_from_file_location("md2pdf_staging", os.path.join(HERE, "staging.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -73,9 +77,13 @@ def ope_command(which=shutil.which):
         return [exe]
     py = None
     if head[0].startswith("#!/bin/sh") and len(head) > 1:
-        m = TRAMPOLINE_RE.match(head[1])
+        m = TRAMPOLINE_ABS_RE.match(head[1])
         if m:
-            py = os.path.join(os.path.dirname(real), m.group(1))
+            py = m.group(1)
+        else:
+            m = TRAMPOLINE_RE.match(head[1])
+            if m:
+                py = os.path.join(os.path.dirname(real), m.group(1))
     elif head[0].startswith("#!") and "python" in head[0]:
         interp = head[0][2:].strip().split()[0]
         if os.path.basename(interp) != "env":  # `#!/usr/bin/env python3`: run the launcher itself
@@ -90,12 +98,21 @@ def ope_env(environ=None, platform=sys.platform, isdir=os.path.isdir):
     if platform == "darwin":
         dirs = [d for d in DARWIN_LIB_DIRS if isdir(d)]
         prev = [p for p in env.get("DYLD_FALLBACK_LIBRARY_PATH", "").split(":") if p]
-        env["DYLD_FALLBACK_LIBRARY_PATH"] = ":".join(prev + [d for d in dirs if d not in prev])
+        if prev:
+            merged = prev + [d for d in dirs if d not in prev]
+        else:  # setting the variable replaces dyld's defaults: keep them after ours
+            defaults = [os.path.expanduser(d) for d in DYLD_DEFAULT_FALLBACK]
+            merged = dirs + [d for d in defaults if d not in dirs]
+        env["DYLD_FALLBACK_LIBRARY_PATH"] = ":".join(merged)
     return env
 
 
 def split_title(text):
-    """(title, body): a single top-level H1 (outside code) becomes the title."""
+    """(title, body): a leading H1 becomes the title when it is the only H1 (outside code).
+
+    Leading means the first non-blank line after the frontmatter. An H1 further
+    down is a section heading and stays in the body.
+    """
     lines = text.split("\n")
     start = 0
     if lines and lines[0] == "---":
@@ -119,6 +136,8 @@ def split_title(text):
     if len(h1s) != 1:
         return None, text
     i, title = h1s[0]
+    if any(lines[j].strip() for j in range(start, i)):
+        return None, text
     body = lines[:i] + lines[i + 1:]
     if i < len(body) and not body[i].strip():
         del body[i]  # the blank line under the heading
@@ -137,7 +156,7 @@ def main(argv=None):
     ap.add_argument("input")
     ap.add_argument("output", nargs="?")
     ap.add_argument("--asset-root", help="only images under this directory are copied (default: the input's directory)")
-    ap.add_argument("--title", help="document title (default: the file's single H1, else its name)")
+    ap.add_argument("--title", help="document title (default: a leading, only H1, else the file name)")
     ap.add_argument("--no-toc", action="store_true", help="leave out the table of contents")
     ap.add_argument("--template", help="ope template name or path (see `ope list-templates`)")
     ap.add_argument("--timeout", type=int, default=300)
@@ -172,9 +191,10 @@ def main(argv=None):
         os.makedirs(root)
         with open(src, encoding="utf-8") as fh:
             text = fh.read()
-        title, body = split_title(text)
+        # An explicit --title leaves the document's own heading in place.
+        title, body = (None, text) if a.title else split_title(text)
         warnings = []
-        body = _load_obsidian_pdf().stage_images(
+        body = _load_staging().stage_images(
             body, os.path.dirname(src), root, a.asset_root or os.path.dirname(src), warnings)
         for w in warnings:
             print(f"md2pdf: {w}", file=sys.stderr)
