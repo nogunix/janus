@@ -54,6 +54,36 @@ The script's docstring is the full reference; this is the working subset.
 - `audit/stage-failed-<stage>.md` (`freeze --failed`), sealed by the
   same freeze.
 
+## Obsidian export: `obsidian_export.py`
+
+Run when the human asks for the case as Obsidian notes (or an Obsidian PDF),
+normally after `handoff`. It reads the case and writes only into the vault —
+the gated `results/synthesis.md` and everything under `cases/` stay untouched.
+
+```bash
+python3 <skill-dir>/scripts/obsidian_export.py cases/<id> --vault NAME|PATH [--folder janus] [--pdf]
+```
+
+- Output: `<vault>/<folder>/<id>/<id>.md` (the report), `findings/*.md`, and
+  each `audit/` file a report or finding links to. `artifacts/` (vmcores,
+  coredumps) and files over 5 MB are never copied; their links point at the
+  case copy (`file://`). Re-running overwrites those files only.
+- The report gains Properties (date, question, platform, mode, status, top
+  hypothesis and confidence, finding/basis tallies, review rounds, stages,
+  tags `janus`, `janus/<mode>`) and callouts (Executive Summary, a
+  confidence callout per hypothesis — `failure` for RULED-OUT — verbatim
+  quotes, Gaps). Findings gain `tags: janus/finding` and a `janus_report`
+  backlink.
+- Evidence links: GitHub slugs are rewritten to the heading text in
+  Obsidian's link-safe form, so a click lands on the finding; `#L<a>-L<b>`
+  moves into the link text. An unresolvable fragment is dropped with a
+  `warn:` line.
+- `--pdf` renders `<id>.pdf` beside the note through the md2pdf skill's
+  Obsidian engine (Obsidian running, CLI enabled, the vault open). The notes
+  are exported even when the PDF step fails (exit 1).
+- `--vault` takes a path or a vault name registered in Obsidian's
+  `obsidian.json`.
+
 ## Antigravity: `agy_pipeline_workflow.py`
 
 `scripts/agy_pipeline_workflow.py` is the Executor's Phase 2 from

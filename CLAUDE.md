@@ -31,7 +31,7 @@ push and PR; `validate.py`'s `validate_dual_host_sync()` covers the
 `test_versioncheck`, `test_caselint`, `test_linkcheck`, `test_anchors`,
 `test_prosecheck`, `test_reportlint`, `test_sendback`, `test_gates`,
 `test_findings`, `test_gslides`, `test_jpfont`, `test_close`,
-`test_mcp_boundary_hook`, `test_pipeline` and
+`test_mcp_boundary_hook`, `test_pipeline`, `test_obsidian_export` and
 `test_validate_progressive_disclosure`. To run one in isolation:
 
 ```bash
@@ -72,6 +72,7 @@ python3 plugins/janus/skills/janus/scripts/quotecheck.py cases/<id>     # findin
 python3 plugins/janus/skills/janus/scripts/outline.py cases/<id>/audit/source-<NNN>-….md
 python3 plugins/janus/skills/janus/scripts/urlcheck.py cases/<id>/results/synthesis.md
 python3 plugins/janus/skills/janus/scripts/versioncheck.py cases/<id>
+python3 plugins/janus/skills/janus/scripts/obsidian_export.py cases/<id> --vault NAME|PATH [--pdf]
 ```
 
 ## Tracked repo vs. local state — read this before editing

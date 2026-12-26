@@ -462,6 +462,7 @@ plugins/janus/
   skills/janus/scripts/prosecheck.py # ja report prose, stdlib core rules + optional textlint (gate C2/prose)
   skills/janus/scripts/textlintrc.json # rule limits / preferred style for the above
   skills/janus/scripts/anchors.py    # findings heading → GitHub slug map (evidence links)
+  skills/janus/scripts/obsidian_export.py # case → Obsidian notes (Properties, callouts, resolvable evidence links) [+ PDF]
   skills/deck/                       # layer over Anthropic's pptx skill (required): JP fonts, diagrams, PDF/QA
   skills/gslides/                    # report → Google Slides via the gws CLI
   skills/md2pdf/                     # Markdown → PDF (Obsidian, or pandoc + weasyprint; CJK)

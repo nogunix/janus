@@ -2,6 +2,23 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.6.0 — 2026-12-26
+
+- **Obsidian export.** New `scripts/obsidian_export.py cases/<id> --vault
+  NAME|PATH [--pdf]` writes a derived copy of a finished case into a vault:
+  the report as `<id>.md` with Properties (question, platform, top
+  hypothesis and confidence, finding/basis tallies, review rounds, stages,
+  tags) and callouts (summary, per-hypothesis confidence, verbatim quotes,
+  Gaps), every findings file, and the `audit/` captures they cite. The
+  GitHub-slug evidence links, which Obsidian cannot resolve, are rewritten
+  to heading text in Obsidian's link-safe form, so a click lands on the
+  finding. `--pdf` renders the note through md2pdf's Obsidian engine. The
+  gated `results/synthesis.md` is never touched and `artifacts/` is never
+  copied. Documented in `references/pipeline-cli.md`; `test_obsidian_export`.
+- SKILL.md: a one-line pointer at the handoff step, paid for by trimming
+  two mechanics phrases already covered by `references/pipeline-cli.md`
+  (body stays under the 24,000-byte Antigravity limit).
+
 ## 1.5.0 — 2026-12-26
 
 - **md2pdf renders through Obsidian.** New `scripts/obsidian_pdf.py`
