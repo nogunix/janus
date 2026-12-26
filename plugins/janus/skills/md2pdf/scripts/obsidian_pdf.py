@@ -14,7 +14,8 @@ non-interactively through `obsidian eval`:
      preset filepath (no dialog, no auto-open);
   3. remove the scratch folder.
 
-Stdlib only. Exit 0 and print OUTPUT on success; exit 2 when Obsidian or
+Stdlib only. Exit 0 and print OUTPUT on success; exit 3 (argparse owns 2
+for usage errors) when Obsidian or
 its CLI is unavailable before any export was attempted (callers may fall
 back to pandoc); exit 1 for every other failure, including one after the
 export request was sent (its outcome is unknown, so no fallback).
@@ -24,6 +25,8 @@ import json
 import os
 import re
 import shutil
+import socket
+import stat
 import subprocess
 import sys
 import time
@@ -33,7 +36,10 @@ import uuid
 UNAVAILABLE = 3  # not 2: argparse uses 2 for a usage error
 MARGINS = {"default": 0, "none": 1, "minimal": 2}
 SCRATCH_PREFIX = "_md2pdf-"
+SCRATCH_NAME_RE = re.compile(r"^_md2pdf-[0-9a-f]{8}$")
+OWNER_FILE = ".md2pdf-owner.json"
 STALE_SCRATCH_S = 600
+STALE_FOREIGN_S = 86400  # another host's folder: its process cannot be checked
 # Bare destinations may hold one level of balanced parentheses: plot(1).png
 IMG_MD = re.compile(r"(?<!\\)(!\[[^\]\n]*\]\()(<[^>\n]+>|(?:[^()\s]|\([^()\s]*\))+)((?:\s+\"[^\"\n]*\")?\))")
 # Non-overlapping groups (the second must start with | or #) that also stop
@@ -41,8 +47,50 @@ IMG_MD = re.compile(r"(?<!\\)(!\[[^\]\n]*\]\()(<[^>\n]+>|(?:[^()\s]|\([^()\s]*\)
 # is scanned in linear time.
 IMG_WIKI = re.compile(r"(?<!\\)!\[\[([^\[\]|#\n]+)((?:[|#][^\[\]\n]*)?)\]\]")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-# A code span may cross lines; DOTALL can over-protect, never under-protect.
-CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
+INDENTED_RE = re.compile(r"^( {4}|\t)")
+LIST_ITEM_RE = re.compile(r"^\s{0,3}([-*+]|\d{1,9}[.)])(\s|$)")
+BACKTICKS_RE = re.compile(r"`+")
+
+
+def code_spans(block):
+    """(start, end) of inline code spans; may cross lines. Each backtick run
+    pairs with the next run of the same length, found in one right-to-left
+    pass, so unmatched runs cost nothing extra (no per-opener rescans)."""
+    runs = [(m.start(), m.end()) for m in BACKTICKS_RE.finditer(block)]
+    nxt, last = [None] * len(runs), {}
+    for i in range(len(runs) - 1, -1, -1):
+        n = runs[i][1] - runs[i][0]
+        nxt[i], last[n] = last.get(n), i
+    spans, i = [], 0
+    while i < len(runs):
+        j = nxt[i]
+        if j is None:
+            i += 1
+            continue
+        spans.append((runs[i][0], runs[j][1]))
+        i = j + 1
+    return spans
+
+
+def open_under(root, rel):
+    """Open root/rel for reading without following any symlink on the way, so
+    the bytes read come from the file that passed the containment check even
+    if an entry is swapped for a symlink in between (CWE-367)."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        parts = [p for p in rel.split(os.sep) if p not in ("", ".")]
+        for part in parts[:-1]:
+            nfd = os.open(part, os.O_RDONLY | nofollow | getattr(os, "O_DIRECTORY", 0), dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        ffd = os.open(parts[-1], os.O_RDONLY | nofollow, dir_fd=fd)
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(os.fstat(ffd).st_mode):
+        os.close(ffd)
+        raise OSError(f"not a regular file: {rel}")
+    return ffd
 IMG_EXT = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".avif"}
 
 # One line, no backslashes: the CLI rewrites \n / \t inside values.
@@ -106,10 +154,16 @@ def stage_images(text, src_dir, dst_dir, asset_root, warnings):
         if os.path.commonpath([root, path]) != root:
             warnings.append(f"image outside --asset-root not copied: {rel}")
             return None
+        try:
+            fd = open_under(root, os.path.relpath(path, root))
+        except OSError as e:
+            warnings.append(f"image not copied ({e.strerror or e}): {rel}")
+            return None
         n[0] += 1
         name = f"{n[0]:03d}-{os.path.basename(path)}"
         os.makedirs(os.path.join(dst_dir, "assets"), exist_ok=True)
-        shutil.copy2(path, os.path.join(dst_dir, "assets", name))
+        with os.fdopen(fd, "rb") as fsrc, open(os.path.join(dst_dir, "assets", name), "wb") as fdst:
+            shutil.copyfileobj(fsrc, fdst)
         return "assets/" + name
 
     def md(m):
@@ -128,42 +182,105 @@ def stage_images(text, src_dir, dst_dir, asset_root, warnings):
 
     def chunk(block):
         parts, last = [], 0
-        for m in CODE_SPAN_RE.finditer(block):
-            parts += [prose(block[last:m.start()]), m.group(0)]
-            last = m.end()
+        for a, b in code_spans(block):
+            parts += [prose(block[last:a]), block[a:b]]
+            last = b
         return "".join(parts) + prose(block[last:])
 
-    out, buf, fence = [], [], None
+    # Classify lines: fenced code, indented code (4 spaces / tab after a
+    # blank line, outside a list: a list item's continuation is not code),
+    # or prose. Only prose is rewritten.
+    out, buf = [], []
+    fence, prev_blank, prev_code, ctx = None, True, False, None
+
+    def flush():
+        if buf:
+            out.append(chunk("\n".join(buf)))
+            buf.clear()
+
     for line in text.split("\n"):
         m = FENCE_RE.match(line)
-        if fence is None and m:
-            out.append(chunk("\n".join(buf))) if buf else None
-            buf, fence = [], m.group(1)
-            out.append(line)
-        elif fence is not None:
+        blank = not line.strip()
+        if fence is not None:
             out.append(line)
             # Closes only on the same character, at least as long, nothing after.
             if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) \
                     and not line.strip().lstrip(fence[0]):
                 fence = None
-        else:
-            buf.append(line)
-    if buf:
-        out.append(chunk("\n".join(buf)))
+            continue
+        if m:
+            flush()
+            fence = m.group(1)
+            out.append(line)
+            prev_blank, prev_code, ctx = False, False, "para"
+            continue
+        if not blank and INDENTED_RE.match(line) and (prev_code or (prev_blank and ctx != "list")):
+            flush()
+            out.append(line)
+            prev_blank, prev_code = False, True
+            continue
+        if blank and prev_code:
+            out.append(line)  # a blank line inside or right after indented code
+            prev_blank = True
+            continue
+        buf.append(line)
+        if not blank:
+            if LIST_ITEM_RE.match(line):
+                ctx = "list"
+            elif not INDENTED_RE.match(line):
+                ctx = "para"
+            prev_code = False
+        prev_blank = blank
+    flush()
     return "\n".join(out)
 
 
+def write_owner(scratch):
+    with open(os.path.join(scratch, OWNER_FILE), "w") as fh:
+        json.dump({"tool": "md2pdf", "pid": os.getpid(), "host": socket.gethostname(),
+                   "started": time.time()}, fh)
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def sweep_stale(vault_path):
-    """Remove scratch folders an interrupted earlier run left behind."""
-    now = time.time()
+    """Remove scratch folders an interrupted earlier run left behind.
+
+    Only a folder this tool provably owns is touched: exact `_md2pdf-<8 hex>`
+    name and an owner marker naming md2pdf. On this host its process must be
+    gone and it must be older than STALE_SCRATCH_S; from another host (synced
+    vault), older than STALE_FOREIGN_S. Anything else is left alone.
+    """
+    now, host = time.time(), socket.gethostname()
     for entry in os.scandir(vault_path):
-        if entry.is_dir() and entry.name.startswith(SCRATCH_PREFIX):
-            try:
-                if now - entry.stat().st_mtime > STALE_SCRATCH_S:
-                    shutil.rmtree(entry.path)
-                    print(f"md2pdf: removed stale scratch folder {entry.path}", file=sys.stderr)
-            except OSError as e:
-                print(f"md2pdf: cannot remove stale scratch folder {entry.path}: {e}", file=sys.stderr)
+        if not (entry.is_dir(follow_symlinks=False) and SCRATCH_NAME_RE.match(entry.name)):
+            continue
+        try:
+            with open(os.path.join(entry.path, OWNER_FILE)) as fh:
+                owner = json.load(fh)
+            if owner.get("tool") != "md2pdf":
+                continue
+            age = now - float(owner["started"])
+            if owner.get("host") == host:
+                if age <= STALE_SCRATCH_S or pid_alive(int(owner["pid"])):
+                    continue
+            elif age <= STALE_FOREIGN_S:
+                continue
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # no readable marker: not provably ours
+        try:
+            shutil.rmtree(entry.path)
+            print(f"md2pdf: removed stale scratch folder {entry.path}", file=sys.stderr)
+        except OSError as e:
+            print(f"md2pdf: cannot remove stale scratch folder {entry.path}: {e}", file=sys.stderr)
 
 
 def main():
@@ -214,6 +331,7 @@ def main():
     scratch_rel = f"{SCRATCH_PREFIX}{run_id}"
     scratch = os.path.join(vault_path, scratch_rel)
     os.makedirs(scratch)
+    write_owner(scratch)
     warnings = []
     rc = 1
     try:

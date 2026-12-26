@@ -20,8 +20,11 @@ Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`
   inside code or escaped, and `plot(1).png` parses; the wiki-image regex is
   linear; the export eval is pinned to the vault found at preflight;
   Obsidian writes a run-unique temp file that is atomically moved onto the
-  output; a scratch folder that could not be removed is reported, and
-  ones older than 10 minutes are swept on the next run.
+  output; a scratch folder that could not be removed is reported, and the
+  next run sweeps only folders it provably owns (exact name + owner
+  marker, process gone, older than 10 minutes); images are opened
+  component by component without following symlinks; indented code
+  blocks and multi-line code spans are left alone (linear-time matching).
 
 ## 1.4.0 — 2026-12-21
 

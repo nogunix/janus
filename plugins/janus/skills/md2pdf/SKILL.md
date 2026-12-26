@@ -73,10 +73,13 @@ Open the PDF and check:
 Obsidian renders only files inside a vault, and its CLI has no PDF command —
 "Export to PDF" opens a modal plus a native save dialog. `obsidian_pdf.py`:
 
-1. removes scratch folders older than 10 minutes that an interrupted run
-   left, then copies INPUT.md into a new `_md2pdf-<random>/` at the vault
-   root, copying relatively-linked images (`![](rel)` and `![[rel]]`, not
-   inside code) under `--asset-root` into `assets/` and rewriting those links;
+1. removes scratch folders an interrupted run left — only `_md2pdf-<8 hex>/`
+   folders whose owner marker names md2pdf, older than 10 minutes, whose
+   process is gone (another host's: older than a day) — then copies INPUT.md
+   into a new `_md2pdf-<random>/` at the vault root with its own marker,
+   copying relatively-linked images (`![](rel)` and `![[rel]]`, not inside
+   fenced/indented code or code spans) under `--asset-root` into `assets/`
+   (opened without following symlinks) and rewriting those links;
 2. runs `obsidian eval` pinned to that vault: opens the note in a background
    tab, captures the export modal instance without showing it, and calls its
    `printToPdf()` with a run-unique temp filepath (no dialog, no auto-open);
