@@ -2,6 +2,18 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.5.0 — 2026-12-26
+
+- **md2pdf renders through Obsidian.** New `scripts/obsidian_pdf.py`
+  drives the running Obsidian desktop app's own "Export to PDF" through
+  its CLI (`obsidian eval`), without the modal or save dialog: the note
+  (plus relatively-linked images) is staged in a scratch folder in the
+  vault, exported with a preset filepath, and the folder removed. The PDF
+  matches Obsidian's reading view — vault theme, CSS snippets, callouts,
+  native mermaid. `md2pdf.sh --engine auto|obsidian|pandoc`; `auto` (the
+  default) falls back to pandoc + weasyprint only when Obsidian or its
+  CLI is unavailable (exit 2), never on a failed export.
+
 ## 1.4.0 — 2026-12-21
 
 - **Source capture: findings quotes are checked against the primary

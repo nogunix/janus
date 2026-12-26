@@ -1,17 +1,25 @@
 ---
 name: md2pdf
 description: >-
-  Convert Markdown to PDF with proper Japanese typography via pandoc + weasyprint.
-  Use when asked to create / generate a PDF from a markdown file, convert md to
-  PDF, or produce a printable document. Handles CJK fonts, tables, code blocks,
+  Convert Markdown to PDF with proper Japanese typography — rendered through the
+  Obsidian desktop app (its CLI) when available, else pandoc + weasyprint.
+  Use when asked to create / generate a PDF from a markdown file, convert md
+  to PDF, or produce a printable document. Handles CJK fonts, tables, code blocks,
   SVG images, and mermaid diagrams. Triggers: "PDFにして", "PDF作成", "md to pdf",
   "ドキュメントをPDFに".
 ---
 
 # md2pdf
 
-Convert Markdown to a print-ready PDF with proper Japanese (CJK) font rendering,
-styled tables, syntax-highlighted code blocks, and embedded images/SVGs.
+Convert Markdown to a print-ready PDF with proper Japanese (CJK) rendering.
+Two engines:
+
+- **obsidian** (default when usable) — renders through the running Obsidian
+  desktop app, so the PDF looks exactly like Obsidian's reading view: the
+  vault's theme and CSS snippets, callouts, native mermaid, MathJax.
+- **pandoc** — pandoc + weasyprint with the bundled `css/default.css`.
+  Headless; the fallback when Obsidian is not available (Linux, CI, app
+  closed, CLI disabled).
 
 ## When to use
 - "PDFにして", "PDF作成して", "mdからPDF生成"
@@ -19,51 +27,64 @@ styled tables, syntax-highlighted code blocks, and embedded images/SVGs.
 - "レポートをPDFで出力"
 - Final output of janus synthesize: `synthesis.md` → `synthesis.pdf`
 
-## Prerequisites (install if missing)
-- `pandoc` (brew / apt)
-- `weasyprint` (brew / pip)
-Quick check: `pandoc --version && weasyprint --version`
+## Prerequisites
+- obsidian engine: Obsidian 1.12+ desktop **running**, with
+  Settings > General > Advanced > Command line interface turned on, so that
+  `obsidian` is on PATH. Check: `scripts/obsidian_pdf.py --check x` prints the
+  vault path (exit 2 = unavailable).
+- pandoc engine: `pandoc` and `weasyprint` (brew / apt / pip).
+  Check: `pandoc --version && weasyprint --version`
 
 All helper files live in `scripts/` and `css/` next to this file.
 
 ## Workflow
 
-### 1. Convert with the bundled CSS
+### 1. Convert
 
 ```bash
-scripts/md2pdf.sh INPUT.md OUTPUT.pdf
+scripts/md2pdf.sh INPUT.md [OUTPUT.pdf]                     # auto: obsidian, else pandoc
+scripts/md2pdf.sh INPUT.md OUTPUT.pdf --engine obsidian     # obsidian or fail
+scripts/md2pdf.sh INPUT.md OUTPUT.pdf --engine pandoc [--css FILE]
 ```
 
-This runs pandoc with weasyprint as the PDF engine, using the bundled
-`css/default.css` for Japanese font support and clean typography.
+`auto` falls back to pandoc only when Obsidian is unavailable (exit 2 from
+`obsidian_pdf.py`, with the reason on stderr); an export that Obsidian
+attempts and fails is an error, not a silent fallback. Tell the user which
+engine produced the PDF.
 
-The script auto-detects the CSS path relative to itself, so it works from
-any working directory.
+Obsidian options: `--vault NAME` (default: the active vault; an unknown name exits 2),
+`--page-size A4` (default A4), `--landscape`, `--margin default|minimal|none`,
+`--scale 10-100`, `--include-name` (print the file name as a title; off by
+default because reports carry their own H1).
 
-### 2. Convert with a custom CSS
-
-```bash
-scripts/md2pdf.sh INPUT.md OUTPUT.pdf --css /path/to/custom.css
-```
-
-### 3. Programmatic usage (from Claude)
-
-```bash
-SKILL_DIR="$(dirname "$(realpath "$0")")"
-pandoc INPUT.md -o OUTPUT.pdf \
-  --pdf-engine=weasyprint \
-  --css="$SKILL_DIR/css/default.css"
-```
-
-### 4. Verify the output
+### 2. Verify the output
 
 Open the PDF and check:
 - Japanese text renders correctly (not Chinese glyphs)
-- Tables have borders and proper alignment
-- Code blocks have background shading
-- Images/SVGs are embedded and sized correctly
+- Tables, code blocks and images are present and sized correctly
+- mermaid diagrams rendered (obsidian engine) or were pre-rendered (pandoc)
 
-## CSS customization
+## How the obsidian engine works
+
+Obsidian renders only files inside a vault, and its CLI has no PDF command —
+"Export to PDF" opens a modal plus a native save dialog. `obsidian_pdf.py`:
+
+1. copies INPUT.md into a scratch folder `_md2pdf-<random>/` at the vault root,
+   copying relatively-linked images (`![](rel)` and `![[rel]]`) into
+   `assets/` and rewriting those links;
+2. runs `obsidian eval`: opens the note in a background tab, captures the
+   export modal instance without showing it, and calls its `printToPdf()`
+   with a preset filepath (no dialog, no auto-open);
+3. deletes the scratch folder, and treats the PDF on disk as the success
+   signal (Obsidian's export reports its own failures only as a notice).
+
+The scratch folder exists for seconds, but sync plugins (Obsidian Sync, git)
+can still see it — prefer a dedicated vault via `--vault` for this.
+The eval relies on Obsidian internals (`MarkdownView.printToPdf`, the modal's
+`printToPdf(opts)`); if an Obsidian update breaks it, the script fails with
+the eval error — use `--engine pandoc` and fix the JS in `obsidian_pdf.py`.
+
+## CSS customization (pandoc engine)
 
 The bundled `css/default.css` provides:
 - **Fonts**: Hiragino Kaku Gothic ProN (macOS) → Noto Sans CJK JP (Linux) fallback
@@ -72,22 +93,28 @@ The bundled `css/default.css` provides:
 - **Code**: monospace with light grey background
 - **Headings**: h1 with bottom border, h2 with light border
 
-To override, copy `css/default.css`, edit, and pass with `--css`.
+To override, copy `css/default.css`, edit, and pass with `--css`. For the
+obsidian engine, style with the vault's theme or a CSS snippet instead
+(`@media print` rules apply).
 
 ## Gotchas
-1. **Chinese glyphs instead of Japanese.** weasyprint picks the first CJK font
-   it finds. The CSS font-family order matters — `Hiragino Kaku Gothic ProN`
-   (macOS) or `Noto Sans CJK JP` (Linux) must come before any Chinese variant.
-   `Noto Sans JP` is often NOT installed — use `Noto Sans CJK JP`.
-2. **SVG images with relative paths.** pandoc resolves image paths relative to
-   the input file, not the working directory. Use absolute paths or run from
-   the input file's directory.
-3. **Large tables overflow the page.** weasyprint breaks tables across pages
-   but can clip wide tables. Keep table content concise or use `font-size: 9pt`
-   for data-heavy tables.
-4. **Mermaid diagrams.** pandoc doesn't render mermaid natively. Pre-render
-   mermaid blocks to SVG/PNG before conversion, or use a pandoc filter.
+1. **Obsidian CLI disabled / app not running.** `auto` silently uses pandoc;
+   `--engine obsidian` exits 2 with the reason. The user enables the CLI in
+   Settings > General > Advanced and keeps Obsidian open.
+2. **Chinese glyphs instead of Japanese (pandoc).** weasyprint picks the first
+   CJK font it finds. The CSS font-family order matters — `Hiragino Kaku
+   Gothic ProN` (macOS) or `Noto Sans CJK JP` (Linux) must come before any
+   Chinese variant. `Noto Sans JP` is often NOT installed — use `Noto Sans CJK JP`.
+3. **Relative links.** Images are staged with the note (obsidian) or resolved
+   relative to the input file (pandoc: run from the input's directory or use
+   absolute paths). Non-image relative links (e.g. evidence links to
+   `findings/*.md`) stay as text links in either engine.
+4. **Large tables overflow the page.** Keep table content concise, use
+   `--landscape` / `--scale` (obsidian) or `font-size: 9pt` (pandoc).
+5. **Mermaid with pandoc.** pandoc doesn't render mermaid natively. Use the
+   obsidian engine, or pre-render mermaid blocks to SVG/PNG.
 
 ## Files
-- `scripts/md2pdf.sh` — CLI wrapper: `md2pdf.sh INPUT.md OUTPUT.pdf [--css FILE]`
-- `css/default.css` — default stylesheet with Japanese font support
+- `scripts/md2pdf.sh` — CLI wrapper: `md2pdf.sh INPUT.md [OUTPUT.pdf] [--engine auto|obsidian|pandoc] [options]`
+- `scripts/obsidian_pdf.py` — obsidian engine (stdlib only; exit 2 = Obsidian unavailable)
+- `css/default.css` — pandoc-engine stylesheet with Japanese font support
