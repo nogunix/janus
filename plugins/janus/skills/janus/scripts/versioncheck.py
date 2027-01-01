@@ -62,21 +62,45 @@ def source_locations(ref):
     return [m for m in SOURCE_LOC_RE.findall(ref or "") if not CASE_FILE_RE.search(m)]
 
 # A commit-sha pin — a precise version anchor without a dotted number.
-SHA_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
+# A bare run of 7+ digits is far more often a KCS, BZ or solution ID than
+# a sha, so a free-standing token needs at least one a-f letter. An
+# all-digit token still counts when sha context marks it — `comp@4417093`,
+# `commit 4417093`, `/commit/4417093`, `sha: …`, git-describe `-g4417093` —
+# since about 4% of 7-char abbreviated shas contain no letter.
+SHA_RE = re.compile(r"\b(?=[0-9]*[a-f])[0-9a-f]{7,40}\b")
+SHA_CTX_RE = re.compile(
+    r"(?:@|\bcommit[\s:/=#]*|\bsha\s*[:=]?\s*|-g)[0-9a-f]{7,40}\b", re.I)
+
+# Protocol versions (TLS 1.3, TLSv1.2, SSL 3.0, HTTP/1.1, HTTP/2) are not
+# product versions, and neither are listed alternatives (`TLS 1.2/1.3`,
+# `TLS 1.2 and 1.3`). Every protocol number is a single digit or a
+# single-digit minor, so a continuation stops before a product version:
+# `TLS 1.2 on 4.16` keeps `4.16`.
+_PROTO_NUM = r"v?\d(?:\.\d)?(?!\d|\.\d)"
+PROTO_VERSION_RE = re.compile(
+    rf"\b(?:TLS|SSL|DTLS|HTTP|QUIC)[\s/]*{_PROTO_NUM}"
+    rf"(?:\s*(?:/|,|\band\b|\bor\b)\s*{_PROTO_NUM})*", re.I)
+
+
+def _strip_protocols(text):
+    return PROTO_VERSION_RE.sub(" ", text or "")
+
 
 FINDING_RE = re.compile(r"^#{1,6}\s+F\d+\b.*$", re.M)
 FIELD_RE = re.compile(r"^\s*[-*]\s*\*\*(?P<key>[\w /-]+)\*\*\s*:\s*(?P<val>.*)$")
 
 
 def versions(text):
-    """Set of product-version tokens in text (IP octets excluded)."""
-    return set(VERSION_RE.findall(text or ""))
+    """Set of product-version tokens in text (IP octets and protocol
+    versions excluded). Every check reads tokens through here, so a
+    `TLS 1.2` is neither a pin, a crossed version nor off-scope."""
+    return set(VERSION_RE.findall(_strip_protocols(text)))
 
 
 def _pinned(ref):
     """A source Ref pins a version if any version token (in the NVR or the
     casket path — `sources-layered-ocp4.20/…`) or a commit sha appears."""
-    return bool(VERSION_RE.search(ref) or SHA_RE.search(ref))
+    return bool(versions(ref) or SHA_RE.search(ref) or SHA_CTX_RE.search(ref))
 
 
 def _family(token):

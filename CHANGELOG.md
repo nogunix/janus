@@ -2,6 +2,23 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.8.3 — 2027-01-01
+
+versioncheck stops reading unrelated numbers as version pins, so an
+unpinned source citation can no longer pass C2/version's one hard FAIL
+on the strength of a KCS ID or a TLS version beside it.
+
+- **A free-standing sha needs an a-f letter.** A bare run of 7+ digits
+  (`KCS 7041234`, `BZ 2041234`) no longer counts as a commit pin. An
+  all-digit abbreviated sha still pins when sha context marks it:
+  `comp@4417093`, `commit 4417093`, `/commit/4417093`, `sha: …`, `-g…`.
+- **Protocol versions are not product versions** — `TLS 1.3`, `TLSv1.2`,
+  `HTTP/1.1`, `HTTP/2` and listed alternatives (`TLS 1.2/1.3`,
+  `TLS 1.2 and 1.3`). They are dropped in `versions()`, which every check
+  reads through, so a `TLS 1.2` is no longer a pin, a crossed version
+  against the Ref, an off-scope version (an OADP `1.4` scope) or an
+  unbacked report claim.
+
 ## 1.8.2 — 2027-01-01
 
 Makes room in the janus SKILL.md, which sat about 2 bytes under the

@@ -1013,6 +1013,26 @@ def test_versioncheck():
         and not version._pinned("pkg/kubelet/eviction/eviction.go:414"),
         "_pinned accepts an NVR/path/sha, rejects a bare file:line",
     )
+    # A KCS/BZ ID or a protocol version next to an unpinned file:line used
+    # to pass as a pin (a 7+ digit run read as a sha, `TLS 1.3` as a version).
+    for ref in ("eviction.go:414 (KCS 7041234)", "eviction.go:414 BZ 2041234",
+                "eviction.go:414 TLS 1.3", "eviction.go:414 TLSv1.3",
+                "proxy.go:212 (HTTP/1.1 upgrade path)", "x.go:1 TLS 1.2/1.3",
+                "x.go:1 TLS 1.2 and 1.3", "x.go:1 HTTP/2"):
+        check(not version._pinned(ref), f"_pinned: `{ref}` is not a version pin")
+    # ...while an all-digit abbreviated sha still pins when sha context marks it.
+    for ref in ("component@4417093 pkg/x.go:120", "x.go:1 commit 4417093",
+                "x.go:1 https://github.com/o/r/commit/4417093"):
+        check(version._pinned(ref), f"_pinned: `{ref}` is a sha pin")
+    check(version.versions("needs TLS 1.2 and 1.3, HTTP/1.1, on OCP 4.16 and OADP 1.4.2")
+          == {"4.16", "1.4.2"},
+          "versions() drops protocol versions but keeps the product versions beside them")
+    # A listed continuation must not eat the head of an adjacent product
+    # version (`4.1` of `4.16`, leaving `6` or a fabricated `6.41`).
+    check(version.versions("TLS 1.2, 4.16") == {"4.16"}
+          and version.versions("TLS 1.2, 4.16.41") == {"4.16.41"}
+          and version._pinned("x.go:1 TLS 1.2, 4.16.41"),
+          "versions(): a product version right after a protocol list stays whole")
     # From JANUS-012: a lab-verify Ref citing a prior case's findings file
     # by line hard-FAILed as an "unpinned source read".
     check(
@@ -1082,6 +1102,21 @@ def test_versioncheck():
               "a Detail version its Ref also pins is not a crossed attribution")
         check("4.17.3 asserted" not in joined,
               "a report version backed by a finding heading is not unbacked")
+
+        # A protocol version is not a product version in any check: with an
+        # OADP 1.4 scope, `TLS 1.2` is neither crossed against the Ref's
+        # 1.4.2, off-scope, nor an unbacked report claim.
+        (case / "case.yaml").write_text("id: vc\nversion_scope:\n  OADP: [\"1.4\"]\n")
+        (case / "findings" / "source-trace.md").write_text(
+            "### F1: backup needs TLS 1.2\n"
+            "- **Detail**: the server requires TLS 1.2 and HTTP/1.1.\n"
+            "- **Ref**: oadp-operator@1.4.2 pkg/server/tls.go:40\n")
+        (case / "findings" / "doc-search.md").unlink()
+        (case / "results" / "synthesis.md").write_text(
+            "# Report\nOADP 1.4.2 requires TLS 1.2/1.3.\n")
+        problems, warnings, _, _ = version.run(case)
+        check(not problems and not warnings,
+              "protocol versions raise no crossed, off-scope or unbacked warning")
 
 
 def test_caselint():
