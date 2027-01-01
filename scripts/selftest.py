@@ -3027,6 +3027,34 @@ def test_validate_progressive_disclosure():
               "validate_okp_doc_id_sync: duplicated doc_id format outside playbook fails")
         ds.write_text(orig_ds)
 
+    # 5. SKILL.md body size: warn above SKILL_BODY_WARN_BYTES, fail above
+    #    SKILL_BODY_MAX_BYTES, silent at or below each boundary.
+    with tempfile.TemporaryDirectory() as td:
+        skill = Path(td) / "size-test" / "SKILL.md"
+        skill.parent.mkdir()
+        head = "---\nname: size-test\ndescription: body-size boundary self-test skill\n---\n"
+        warn_at, max_at = val.SKILL_BODY_WARN_BYTES, val.SKILL_BODY_MAX_BYTES
+        orig_root = val.REPO_ROOT
+        val.REPO_ROOT = Path(td)
+        try:
+            for size, want_warn, want_err in [
+                (warn_at, False, False), (warn_at + 1, True, False),
+                (max_at, True, False), (max_at + 1, False, True),
+            ]:
+                skill.write_text(head + "x" * size)
+                val.errors.clear()
+                buf = io.StringIO()
+                with contextlib.redirect_stderr(buf):
+                    val.validate_named_md(skill, "skill")
+                got_warn = "WARN:" in buf.getvalue() and f"body is {size} bytes" in buf.getvalue()
+                got_err = any(f"body is {size} bytes" in e for e in val.errors)
+                check(got_warn == want_warn and got_err == want_err,
+                      f"validate_named_md: a {size}-byte SKILL.md body "
+                      f"{'fails' if want_err else 'warns' if want_warn else 'is silent'}")
+        finally:
+            val.REPO_ROOT = orig_root
+            val.errors.clear()
+
 
 def test_obsidian_export():
     """obsidian_export.py: a vault copy of the case whose evidence links Obsidian can resolve."""
